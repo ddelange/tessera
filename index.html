@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The browser blocks every request to another host, so nothing typed here can leave the page -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tessera 2D code writer</title>
+<meta name="description" content="Write Tessera symbols: an open 2D matrix code with no size limit, in black and white, grey or 8 colors, brotli compressed, with holes for logos. Your data never leaves your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M3 9h18M3 15h18M9 3v18M15 3v18'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f9fafb; --card: #fff; --field: #f9fafb; --border: #e5e7eb; --text: #111827; --muted: #4b5563; --faint: #9ca3af;
+    --accent: #3b82f6;
+    --ok-bg: #dcfce7; --ok: #15803d; --err-bg: #fee2e2; --err: #b91c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111827; --card: #1f2937; --field: #374151; --border: #4b5563; --text: #f3f4f6; --muted: #d1d5db;
+      --accent: #60a5fa;
+      --ok-bg: #14532d; --ok: #86efac; --err-bg: #7f1d1d; --err: #fca5a5;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { text-align: center; padding: 1.5rem 1rem 1.25rem; }
+  header h1 { margin: 0; padding-inline: 3.5rem; font-size: clamp(1.5rem, 1rem + 2vw, 2.25rem); line-height: 1.2; background: linear-gradient(to right, #2563eb, #9333ea, #db2777); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  header p { margin: .5rem auto 0; max-width: 42rem; color: var(--muted); }
+  header a { color: var(--accent); }
+  main { flex: 1; display: grid; gap: 1.5rem; width: 100%; max-width: 120rem; margin: 0 auto; padding: 0 1rem 1.5rem; }
+  .card { min-width: 0; display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; background: var(--card); border-radius: 1rem; box-shadow: 0 10px 15px -3px rgb(0 0 0 / .1), 0 4px 6px -4px rgb(0 0 0 / .1); }
+  .card > h2 { margin: 0; display: flex; align-items: center; gap: .5rem; font-size: 1.25rem; }
+  #count, #busy { margin-left: auto; color: var(--faint); font-size: .75rem; font-weight: 400; }
+  textarea { width: 100%; height: 10rem; margin: 0; padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--field); color: var(--text); font: .875rem/1.5 ui-monospace, Menlo, monospace; resize: vertical; }
+  textarea:focus, input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .drop { width: 100%; padding: .75rem; text-align: center; border: 2px dashed var(--border); border-radius: .75rem; color: var(--muted); font-size: .75rem; transition: .15s; }
+  .drop:hover, .drop.over { border-color: var(--accent); }
+  .drop.over { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .drop p { margin: .25rem 0 .5rem; }
+  .drop .row { display: flex; justify-content: center; gap: .5rem; flex-wrap: wrap; }
+  .drop label { display: inline-flex; align-items: center; gap: .25rem; padding: .375rem .75rem; }
+  svg { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .drop > svg { width: 1.25rem; height: 1.25rem; color: var(--faint); }
+  .controls { display: flex; flex-direction: column; gap: 1rem; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .75rem 1rem; }
+  .controls label { display: flex; flex-direction: column; gap: .375rem; font-size: .875rem; font-weight: 500; color: var(--muted); }
+  .controls label.check { flex-direction: row; align-items: center; gap: .5rem; font-weight: 400; color: var(--text); }
+  select, input[type=text], input[type=number] { width: 100%; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--card); color: inherit; font: inherit; font-size: .875rem; }
+  input[type=color] { width: 100%; height: 2.375rem; padding: .25rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--card); }
+  input[type=checkbox] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent); }
+  /* Mirrored aspect ratios stack, 4:3 above 3:4; 1:1 is its own mirror and spans both rows */
+  .chips { display: grid; grid-auto-flow: column; grid-template-rows: auto auto; gap: .375rem; justify-content: start; }
+  .chips button { padding: .25rem .625rem; }
+  .chips button:first-child { grid-row: span 2; }
+  .preview { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 18rem; padding: 1rem; overflow: auto; border: 1px solid var(--border); border-radius: .75rem; background: var(--field); }
+  .preview img { max-width: 100%; height: auto; image-rendering: pixelated; }
+  .err { margin: 0; padding: .75rem 1rem; border-radius: .5rem; background: var(--err-bg); color: var(--err); font-size: .875rem; }
+  table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+  td { padding: .375rem .5rem; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+  td:first-child { width: 9rem; color: var(--muted); }
+  .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+  .drop label, button { border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: .5rem; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); cursor: pointer; transition: .15s; }
+  .drop label:hover, button:enabled:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+  button { display: flex; align-items: center; justify-content: center; gap: .375rem; padding: .625rem .75rem; font-family: inherit; font-size: .8125rem; line-height: 1.25; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  #status { position: fixed; left: 50%; bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); max-width: calc(100% - 2rem); padding: .75rem 1rem; border-radius: .5rem; box-shadow: 0 10px 15px -3px rgb(0 0 0 / .2); background: var(--ok-bg); color: var(--ok); font-size: .875rem; }
+  #status.err { background: var(--err-bg); color: var(--err); }
+  .corner { position: absolute; top: 0; right: 0; }
+  .corner svg { display: block; width: 5rem; height: 5rem; stroke: none; fill: var(--text); }
+  .corner .octo { fill: var(--bg); }
+  footer { padding: 0 1rem 1rem; text-align: center; font-size: .875rem; color: var(--muted); }
+  footer a { color: inherit; }
+  [hidden] { display: none !important; }
+  @media (min-width: 64rem) {
+    main { grid-template-columns: 1fr 1fr; align-items: start; }
+  }
+</style>
+</head>
+<body>
+<a class="corner" href="https://github.com/ddelange/tessera" aria-label="View source on GitHub"><svg viewBox="0 0 250 250" aria-hidden="true"><path d="M0 0l115 115h15l12 27 108 108V0z"/><path class="octo" d="M128 109c-15-9-9-19-9-19 3-7 2-11 2-11-1-7 3-2 3-2 4 5 2 11 2 11-3 10 5 15 9 16"/><path class="octo" d="M115 115s4 2 5 0l14-14c3-2 6-3 8-3-8-11-15-24 2-41 5-5 10-7 16-7 1-2 3-7 12-11 0 0 5 3 7 16 4 2 8 5 12 9s7 8 9 12c14 3 17 7 17 7-4 8-9 11-11 11 0 6-2 11-7 16-16 16-30 10-41 2 0 3-1 7-5 11l-12 11c-1 1 1 5 1 5z"/></svg></a>
+<header>
+  <h1>Tessera 2D code writer</h1>
+  <p>An open 2D matrix code with no size limit: rectangular, black and white, grey or 8 colors, brotli compressed, with holes for logos. Read the <a href="https://github.com/ddelange/tessera/blob/main/SPEC.md">spec</a>. <strong>Your data never leaves your browser.</strong></p>
+</header>
+<main>
+  <section class="card">
+    <h2>Payload<small id="count"></small></h2>
+    <textarea id="text" spellcheck="false" aria-label="Payload text">Tessera is an open 2D matrix symbology with no size limit. The limit is the resolution of the camera sensor.</textarea>
+    <div class="drop" id="drop">
+      <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+      <p id="dropinfo">Drag & drop any file instead of text, or</p>
+      <div class="row">
+        <label><svg viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/></svg>Choose File<input type="file" id="file" hidden></label>
+        <button id="clearfile" hidden>Use the text</button>
+      </div>
+    </div>
+    <div class="controls">
+      <div class="fields">
+        <label>Palette <select id="pal"><option value="0">P2, two levels</option><option value="1">P3, three levels</option><option value="2" selected>P8, eight colors</option></select></label>
+        <label id="inkrow">Ink color <input type="color" id="ink" value="#000000"></label>
+        <label>Error correction <select id="level"><option value="0" selected>E6, 1/16 parity</option><option value="1">E12, 1/8 parity</option><option value="2">E25, 1/4 parity</option><option value="3">E50, 1/2 parity</option></select></label>
+        <label>Aspect ratio <input type="text" id="aspect" value="4:3" placeholder="W:H or 1.85"></label>
+      </div>
+      <div class="chips" id="chips"></div>
+      <label class="check"><input type="checkbox" id="boost" checked> Raise the error correction while the symbol keeps its size</label>
+      <label class="check"><input type="checkbox" id="hole"> Hole for a logo</label>
+      <div class="fields" id="holeopts">
+        <label>Hole width % <input type="number" id="hw" value="24" min="1" max="50"></label>
+        <label>Hole height % <input type="number" id="hh" value="24" min="1" max="50"></label>
+        <label>Center x % <input type="number" id="hx" value="50" min="0" max="100"></label>
+        <label>Center y % <input type="number" id="hy" value="50" min="0" max="100"></label>
+        <div class="drop"><p id="logoinfo">Logo image</p><label><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>Choose Image<input type="file" id="logo" accept="image/*" hidden></label></div>
+      </div>
+      <div class="fields">
+        <label>Pixels per module <input type="number" id="px" value="1" min="1" max="64"></label>
+        <label>Quiet zone, modules <input type="number" id="quiet" value="1" min="1" max="32"></label>
+      </div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Symbol<small id="busy"></small></h2>
+    <div class="preview"><img id="preview" alt="Tessera symbol"></div>
+    <p class="err" id="error" hidden></p>
+    <table id="stats"></table>
+    <div class="buttons">
+      <button id="download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download .png</button>
+      <button id="copy"><svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy image</button>
+    </div>
+  </section>
+</main>
+<footer>Made with ❤️ by <a href="https://github.com/ddelange">ddelange</a> · Open source (<a href="https://github.com/ddelange/tessera/blob/main/LICENSE">BSD-3</a>)</footer>
+<div id="status" role="status" hidden></div>
+
+<script type="module">
+import * as T from "./tessera.js";
+
+const $ = (id) => document.getElementById(id);
+const P8 = ["#ffffff", "#ffff00", "#ff00ff", "#ff0000", "#00ffff", "#00ff00", "#0000ff", "#000000"];
+const MAX_SIDE = 16384; // browser canvas limit
+const fmt = (n) => n.toLocaleString("en-US");
+let file = null;
+let logo = null;
+let current = null;
+
+function payload() {
+  if (!file) return { kind: 1, decoded: new TextEncoder().encode($("text").value), label: "UTF-8 text" };
+  const type = file.type;
+  if (type && type.length < 256 && /^[\x21-\x7e]+$/.test(type)) {
+    const decoded = new Uint8Array(1 + type.length + file.bytes.length);
+    decoded[0] = type.length;
+    decoded.set(new TextEncoder().encode(type), 1);
+    decoded.set(file.bytes, 1 + type.length);
+    return { kind: 2, decoded, label: `typed, ${type}` };
+  }
+  return { kind: 0, decoded: file.bytes, label: "binary" };
+}
+
+// "4:3", "4/3", "4x3" or a decimal like "1.85"
+function parseAspect(s) {
+  const m = s.trim().match(/^(\d*\.?\d+)\s*(?:[:/x×]\s*(\d*\.?\d+))?$/i);
+  const r = m ? Number(m[1]) / Number(m[2] ?? 1) : NaN;
+  if (!(r >= 0.01 && r <= 100)) throw new Error("aspect ratio must look like 4:3, 4/3 or 1.85, between 1:100 and 100:1");
+  return r;
+}
+
+function holeSpec() {
+  if (!$("hole").checked) return null;
+  const [w, h, x, y] = ["hw", "hh", "hx", "hy"].map((id) => Number($(id).value) / 100);
+  if (!(w > 0 && h > 0) || w * h > 0.25) throw new Error("hole width % × height % must stay within a quarter of the symbol");
+  if (x - w / 2 < 0.02 || x + w / 2 > 0.98 || y - h / 2 < 0.02 || y + h / 2 > 0.98) throw new Error("hole must stay inside the symbol, away from the edges");
+  return { w, h, x, y };
+}
+
+function holesFor(W, H, hole) {
+  if (!hole) return [];
+  const hw = Math.max(1, Math.round(W * hole.w));
+  const hh = Math.max(1, Math.round(H * hole.h));
+  return [[Math.round(W * hole.x - hw / 2), Math.round(H * hole.y - hh / 2), hw, hh]];
+}
+
+// Smallest H (W follows from the aspect ratio) whose capacity fits the content stream (SPEC 9).
+function fit(length, pal, level, aspect, hole) {
+  let lastError = null;
+  const at = (H) => {
+    const W = Math.round(H * aspect);
+    const holes = holesFor(W, H, hole);
+    try {
+      const L = T.layout(W, H, holes, pal);
+      return T.dataCapacity(L.M, pal, level) >= length ? { W, H, holes, M: L.M } : null;
+    } catch (e) {
+      lastError = e;
+      return null;
+    }
+  };
+  const min = T.minSide(pal, hole ? 1 : 0);
+  const bitsPerModule = [1, 1.5, 3][pal] * (1 - 2 ** level / 16);
+  const limit = Math.min(2 ** 26, Math.max(8 * min, 2 * Math.ceil(Math.sqrt((length * 8) / bitsPerModule / aspect))));
+  let lo = Math.max(min, Math.ceil(min / aspect)) - 1;
+  let hi = lo + 1;
+  while (!at(hi)) {
+    if (hi >= limit) throw lastError ?? new Error("payload too large for this page");
+    [lo, hi] = [hi, Math.min(limit, hi * 2)];
+  }
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (at(mid)) hi = mid;
+    else lo = mid;
+  }
+  return at(hi);
+}
+
+function colors(pal) {
+  const ink = $("ink").value;
+  if (pal === 2) return P8;
+  if (pal === 0) return ["#ffffff", ink];
+  const mid = ink.slice(1).match(/../g).map((h) => Math.round((parseInt(h, 16) + 255) / 2).toString(16).padStart(2, "0"));
+  return ["#ffffff", `#${mid.join("")}`, ink];
+}
+
+// Renders to a PNG shown in an <img>, so the browser's own save, copy and drag work on it.
+async function render(sym) {
+  const { W, H, grid, kind, pal } = sym;
+  const quiet = Math.max(1, Number($("quiet").value) || 1);
+  let px = Math.max(1, Number($("px").value) || 1);
+  px = Math.min(px, Math.floor(MAX_SIDE / (Math.max(W, H) + 2 * quiet)));
+  if (px < 1) throw new Error("symbol too large for a browser canvas");
+
+  const rgb = colors(pal).map((c) => c.slice(1).match(/../g).map((h) => parseInt(h, 16)));
+  const off = new OffscreenCanvas(W, H);
+  const img = new ImageData(W, H);
+  const pixels = new Uint32Array(img.data.buffer); // RGBA bytes read as little endian u32
+  const packed = rgb.map(([r, g, b]) => ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0);
+  for (let i = 0; i < W * H; i++) pixels[i] = kind[i] === 2 ? 0xffffffff : packed[grid[i]];
+  off.getContext("2d").putImageData(img, 0, 0);
+
+  const canvas = new OffscreenCanvas((W + 2 * quiet) * px, (H + 2 * quiet) * px);
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(off, quiet * px, quiet * px, W * px, H * px);
+  if (logo)
+    for (const [x, y, w, h] of sym.holes) {
+      const [bx, by, bw, bh] = [(x + quiet + 1) * px, (y + quiet + 1) * px, (w - 2) * px, (h - 2) * px];
+      if (bw <= 0 || bh <= 0) continue;
+      const scale = Math.min(bw / logo.width, bh / logo.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(logo, bx + (bw - logo.width * scale) / 2, by + (bh - logo.height * scale) / 2, logo.width * scale, logo.height * scale);
+    }
+  const blob = await canvas.convertToBlob({ type: "image/png" });
+  const preview = $("preview");
+  URL.revokeObjectURL(preview.src);
+  preview.src = URL.createObjectURL(blob);
+  preview.style.width = `${Math.max(canvas.width, Math.min(560, 16 * canvas.width))}px`; // display only, the PNG keeps px
+  return { px, width: canvas.width, height: canvas.height, blob };
+}
+
+let toastTimer;
+function toast(text, err = false) {
+  const s = $("status");
+  s.textContent = text;
+  s.classList.toggle("err", err);
+  s.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (s.hidden = true), 2500);
+}
+
+async function build() {
+  $("busy").textContent = "working…";
+  $("inkrow").hidden = $("pal").value === "2";
+  $("holeopts").hidden = !$("hole").checked;
+  try {
+    const pal = Number($("pal").value);
+    const want = Number($("level").value);
+    const { kind, decoded, label } = payload();
+    $("count").textContent = `${fmt(decoded.length)} bytes`;
+    const tried = await Promise.all([0, 1, 2].map(async (c) => [c, await T.compress(decoded, c)]));
+    const [codec, encoded] = tried.reduce((a, b) => (b[1].length < a[1].length ? b : a));
+    const stream = T.contentStream({ codec, kind, encoded, decoded });
+    const f = fit(stream.length, pal, want, parseAspect($("aspect").value), holeSpec());
+    let level = want;
+    if ($("boost").checked) while (level < 3 && T.dataCapacity(f.M, pal, level + 1) >= stream.length) level++;
+    const sym = { ...T.encode({ stream, W: f.W, H: f.H, pal, level, holes: f.holes }), holes: f.holes };
+    const { px, width, height, blob } = await render(sym);
+    const check = await T.decodeGrid(sym.grid, sym.W, sym.H).then(
+      (out) => (out.decoded.length === decoded.length && out.decoded.every((v, i) => v === decoded[i]) ? "ok" : "MISMATCH"),
+      (e) => `FAILED: ${e.message}`,
+    );
+    current = { ...sym, blob };
+    const rows = [
+      ["Payload", `${fmt(decoded.length)} bytes, ${label}`],
+      ["Codecs", tried.map(([c, e]) => `${T.CODECS[c]} ${fmt(e.length)}`).join(" · ") + ` → ${T.CODECS[codec]}`],
+      ["Content stream", `${fmt(stream.length)} bytes`],
+      ["Symbol", `${fmt(sym.W)} × ${fmt(sym.H)} modules, ${["P2", "P3", "P8"][pal]}, ${T.LEVELS[level]}${level > want ? ` (raised from ${T.LEVELS[want]})` : ""}`],
+      ["Capacity", `${fmt(sym.K)} bytes, ${((100 * stream.length) / sym.K).toFixed(1)}% used, ${fmt(sym.B)} RS block${sym.B > 1 ? "s" : ""}`],
+      ["Data modules", `${fmt(sym.M)}, ${((100 * sym.M) / (sym.W * sym.H)).toFixed(1)}% of the area`],
+      ["Holes", f.holes.length ? f.holes.map((h) => `x ${h[0]} y ${h[1]} w ${h[2]} h ${h[3]}`).join("; ") : "none"],
+      ["Image", `${fmt(width)} × ${fmt(height)} px, ${px} px per module, ${fmt(blob.size)} bytes`],
+      ["Round trip", check],
+    ];
+    $("stats").replaceChildren(...rows.map(([k, v]) => {
+      const tr = document.createElement("tr");
+      tr.append(...[k, v].map((t) => Object.assign(document.createElement("td"), { textContent: t })));
+      return tr;
+    }));
+    $("error").hidden = true;
+  } catch (e) {
+    current = null;
+    $("error").textContent = e.message;
+    $("error").hidden = false;
+  }
+  $("download").disabled = $("copy").disabled = !current;
+  $("busy").textContent = "";
+}
+
+let timer;
+const schedule = () => {
+  clearTimeout(timer);
+  timer = setTimeout(build, 150);
+};
+document.querySelectorAll("input:not([type=file]), select, textarea").forEach((el) => el.addEventListener("input", schedule));
+
+$("chips").replaceChildren(...["1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "2:1", "1:2", "4:1", "1:4"].map((r) => {
+  const b = Object.assign(document.createElement("button"), { textContent: r });
+  b.addEventListener("click", () => {
+    $("aspect").value = r;
+    schedule();
+  });
+  return b;
+}));
+
+async function setFile(f) {
+  file = f ? { bytes: new Uint8Array(await f.arrayBuffer()), type: f.type } : null;
+  $("dropinfo").textContent = f ? `${f.name}, ${fmt(f.size)} bytes` : "Drag & drop any file instead of text, or";
+  $("clearfile").hidden = !f;
+  $("text").disabled = !!f;
+  schedule();
+}
+$("file").addEventListener("change", () => setFile($("file").files[0]));
+$("clearfile").addEventListener("click", () => {
+  $("file").value = "";
+  setFile(null);
+});
+const drop = $("drop");
+drop.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  drop.classList.add("over");
+});
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => {
+  e.preventDefault();
+  drop.classList.remove("over");
+  if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+});
+
+$("logo").addEventListener("change", async () => {
+  const f = $("logo").files[0];
+  logo = f ? await createImageBitmap(f) : null;
+  $("logoinfo").textContent = f ? f.name : "Logo image";
+  schedule();
+});
+
+$("download").addEventListener("click", () => {
+  if (!current) return;
+  const a = document.createElement("a");
+  a.href = $("preview").src;
+  a.download = `tessera-${current.W}x${current.H}-${["P2", "P3", "P8"][current.pal]}-${T.LEVELS[current.level]}.png`;
+  a.click();
+});
+$("copy").addEventListener("click", async () => {
+  if (!current) return;
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": current.blob })]);
+    toast("Copied the image");
+  } catch (e) {
+    toast(`Copy failed: ${e.message}`, true);
+  }
+});
+build();
+</script>
+</body>
+</html>

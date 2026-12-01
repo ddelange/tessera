@@ -1,5 +1,5 @@
 // Tessera symbology, SPEC.md v0.2: layout, encoder, and a grid decoder without error correction yet.
-// Self test: node web/tessera.js
+// Self test: node tessera.js
 
 export const PALETTE_SIZES = [2, 3, 8]; // palette code -> number of symbols
 export const LEVELS = ["E6", "E12", "E25", "E50"]; // parity 2^code / 16
@@ -276,7 +276,7 @@ async function pipe(bytes, stream) {
 let brotliWasm;
 function brotli() {
   brotliWasm ??= (async () => {
-    const mod = await import("./vendor/brotli-wasm/brotli_wasm.js");
+    const mod = await import("./vendor/brotli-wasm/brotli_wasm.min.js");
     const wasm = new URL("./vendor/brotli-wasm/brotli_wasm_bg.wasm", import.meta.url);
     await mod.default(wasm.protocol === "file:" ? (await import("node:fs")).readFileSync(wasm) : wasm);
     return mod;

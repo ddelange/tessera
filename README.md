@@ -5,9 +5,9 @@ An open 2D matrix symbology with no size limit: rectangular, 2 level, 3 level or
 Working name. Status: draft spec and a browser writer. License: [BSD 3-Clause](LICENSE), spec and code.
 
 - [SPEC.md](SPEC.md): the draft specification.
-- [web/](web/): writer page and the JS encoder (`web/tessera.js`). Run `make serve` and open http://localhost:8000. `make test` runs the self checks.
+- [index.html](index.html): the writer page, live at https://delange.dev/tessera/, with the JS encoder in [tessera.js](tessera.js). Run `make serve` and open http://localhost:8000. `make test` runs the self checks.
   A Content Security Policy blocks every request to another host.
-  `web/vendor/brotli-wasm/` holds the unmodified `pkg.web` build and license of [brotli-wasm](https://github.com/httptoolkit/brotli-wasm) 3.0.1: upgrade it by replacing those files.
+  `vendor/brotli-wasm/` holds the `pkg.web` build and license of [brotli-wasm](https://github.com/httptoolkit/brotli-wasm) 3.0.1: the wasm unmodified, the glue through `npx esbuild@0.24.2 --minify --format=esm` with a license header. Upgrade it by replacing those files.
 - [python/tessera.py](python/tessera.py): independent reference writer and grid reader with full error correction, written from SPEC.md alone. `make test` checks it against [vectors/](vectors/).
 - [tools/capacity.py](tools/capacity.py): layout, capacity and random error tolerance from the spec, as code.
 - [tools/compression_bench.py](tools/compression_bench.py): codec comparison on barcode sized payloads.
@@ -22,7 +22,7 @@ A writer can put a small QR code with the reader URL into a hole, so any phone c
 
 ## Next
 
-1. Camera reader in the browser: finder detection, perspective, sampling, palette calibration, and Reed-Solomon errors and erasures decoding in `web/tessera.js`, which today decodes only clean grids.
+1. Camera reader in the browser: finder detection, perspective, sampling, palette calibration, and Reed-Solomon errors and erasures decoding in `tessera.js`, which today decodes only clean grids.
 2. Capture test bench: print and display symbols, photograph them and measure the error statistics. The data settles SPEC open questions 1 (Reed-Solomon or LDPC) and 3 (interleaver).
 3. Conformance suite: SPEC open question 8.
 4. Rust core, compiled to wasm for fast browser decoding and wrapped with UniFFI for Swift and Kotlin apps, instead of hand ports.

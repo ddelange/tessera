@@ -1,6 +1,6 @@
 // Generate vectors/vectors.json from the JS encoder. Usage: node vectors/generate.mjs
 import { writeFileSync } from "node:fs";
-import * as T from "../web/tessera.js";
+import * as T from "../tessera.js";
 
 const te = new TextEncoder();
 const hex = (b) => Buffer.from(b).toString("hex");
