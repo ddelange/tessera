@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self' blob: data:">
 <title>Tessera writer</title>
 <style>
   :root { color-scheme: light dark; --bg: #f6f6f4; --panel: #fff; --text: #1c1c1c; --muted: #6b6b6b; --line: #deded9; --accent: #2457c5; --error: #b3261e; }
@@ -85,15 +86,6 @@ const MAX_SIDE = 16384; // browser canvas limit
 let file = null;
 let logo = null;
 let current = null;
-
-const brotli = (() => {
-  try {
-    new CompressionStream("brotli");
-    return true;
-  } catch {
-    return false;
-  }
-})();
 
 function payload() {
   if (!file) return { kind: 1, decoded: new TextEncoder().encode($("text").value), label: "UTF-8 text" };
@@ -215,8 +207,7 @@ async function build() {
     const pal = Number($("pal").value);
     const want = Number($("level").value);
     const { kind, decoded, label } = payload();
-    const tried = [[0, decoded], [1, await T.compress(decoded, 1)]];
-    if (brotli) tried.push([2, await T.compress(decoded, 2)]);
+    const tried = await Promise.all([0, 1, 2].map(async (c) => [c, await T.compress(decoded, c)]));
     const [codec, encoded] = tried.reduce((a, b) => (b[1].length < a[1].length ? b : a));
     const stream = T.contentStream({ codec, kind, encoded, decoded });
     const hole = holeSpec();
@@ -232,7 +223,7 @@ async function build() {
     current = sym;
     const rows = [
       ["Payload", `${fmt(decoded.length)} bytes, ${label}`],
-      ["Codecs", tried.map(([c, e]) => `${T.CODECS[c]} ${fmt(e.length)}`).join(" · ") + (brotli ? "" : " · brotli not in this browser") + ` → ${T.CODECS[codec]}`],
+      ["Codecs", tried.map(([c, e]) => `${T.CODECS[c]} ${fmt(e.length)}`).join(" · ") + ` → ${T.CODECS[codec]}`],
       ["Content stream", `${fmt(stream.length)} bytes`],
       ["Symbol", `${fmt(sym.W)} × ${fmt(sym.H)} modules, ${["P2", "P3", "P8"][pal]}, ${T.LEVELS[level]}${level > want ? ` (raised from ${T.LEVELS[want]})` : ""}`],
       ["Capacity", `${fmt(sym.K)} bytes, ${((100 * stream.length) / sym.K).toFixed(1)}% used, ${fmt(sym.B)} RS block${sym.B > 1 ? "s" : ""}`],

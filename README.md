@@ -6,6 +6,8 @@ Working name. Status: draft spec and a browser writer.
 
 - [SPEC.md](SPEC.md): the draft specification.
 - [web/](web/): writer page and the JS encoder (`web/tessera.js`). Run `make serve` and open http://localhost:8000. `make test` runs the self checks.
+  A Content Security Policy blocks every request to another host.
+  `web/vendor/brotli-wasm/` holds the unmodified `pkg.web` build and license of [brotli-wasm](https://github.com/httptoolkit/brotli-wasm) 3.0.1: upgrade it by replacing those files.
 - [tools/capacity.py](tools/capacity.py): layout, capacity and random error tolerance from the spec, as code.
 - [tools/compression_bench.py](tools/compression_bench.py): codec comparison on barcode sized payloads.
 - [tools/burst_sim.py](tools/burst_sim.py): interleaver comparison under 2D burst damage.

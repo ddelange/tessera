@@ -263,8 +263,29 @@ export function encode({ stream, W, H, pal, level, holes = [] }) {
 async function pipe(bytes, stream) {
   return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
 }
-export const compress = (bytes, codec) => (codec ? pipe(bytes, new CompressionStream(CODECS[codec])) : bytes);
-const decompress = (bytes, codec) => (codec ? pipe(bytes, new DecompressionStream(CODECS[codec])) : bytes);
+// Brotli comes from the vendored brotli-wasm build: Chrome has no brotli in compression streams,
+// and native encoders do not promise quality 11.
+let brotliWasm;
+function brotli() {
+  brotliWasm ??= (async () => {
+    const mod = await import("./vendor/brotli-wasm/brotli_wasm.js");
+    const wasm = new URL("./vendor/brotli-wasm/brotli_wasm_bg.wasm", import.meta.url);
+    await mod.default(wasm.protocol === "file:" ? (await import("node:fs")).readFileSync(wasm) : wasm);
+    return mod;
+  })();
+  return brotliWasm;
+}
+
+export async function compress(bytes, codec) {
+  if (codec === 2) return (await brotli()).compress(bytes, { quality: 11 });
+  return codec ? pipe(bytes, new CompressionStream(CODECS[codec])) : bytes;
+}
+
+// ponytail: no output cap, fine for checking our own symbols; the camera reader must stop at the declared decoded length (SPEC 7.1)
+async function decompress(bytes, codec) {
+  if (codec === 2) return (await brotli()).decompress(bytes);
+  return codec ? pipe(bytes, new DecompressionStream(CODECS[codec])) : bytes;
+}
 
 // Decode a clean symbol grid (W*H palette symbols). Throws on any damage: error correction comes with the reader.
 export async function decodeGrid(grid, W, H) {
