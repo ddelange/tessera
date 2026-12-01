@@ -13,6 +13,7 @@ const clean = [
   ["p2-min-none", 25, 25, 0, 0, [], 0, 1, te.encode("https://ex.am/p/8f3k")],
   ["p8-min-brotli", 29, 29, 2, 2, [], 2, 1, te.encode("Tessera is an open 2D matrix symbology with no size limit.")],
   ["p3-deflate", 64, 48, 1, 1, [], 1, 1, prose],
+  ["p3-ldpc-deflate", 96, 64, 1, 1, [], 1, 1, prose],
   ["p2-hole-typed", 96, 72, 0, 2, [[38, 28, 20, 16]], 0, 2, typed("application/octet-stream", binary)],
   ["p8-two-holes-brotli", 120, 90, 2, 3, [[30, 40, 16, 12], [70, 40, 20, 12]], 2, 1, prose],
   ["p2-wide-hole", 4100, 73, 0, 1, [[2000, 30, 40, 20]], 0, 0, binary],
@@ -29,23 +30,47 @@ for (const [name, W, H, pal, level, holes, codec, kind, decoded] of clean) {
   vectors.push({ name, damage: null, W, H, pal, level, holes, codec, kind, stream: hex(stream), decoded: hex(decoded), grid: sym.grid });
 }
 
-// Damaged copies: the payload stays decodable within the bounds of SPEC 7.2.
-const variant = (base, damage, change) => {
+// Damaged copies stay decodable: Reed-Solomon damage within the bounds of SPEC 7.2,
+// LDPC damage checked by decoding it here within 10 iterations (the JS decoder reads band A only and no mirrored grids).
+const variant = async (base, damage, change) => {
   const v = vectors.find((x) => x.name === base);
   const grid = Uint8Array.from(v.grid);
   const dims = change(grid, symbols[base]) ?? [v.W, v.H];
-  vectors.push({ ...v, name: `${base}-${damage.split(":")[0]}`, damage, stream: null, W: dims[0], H: dims[1], grid });
+  const name = `${base}-${damage.split(":")[0]}`;
+  if (symbols[base].ldpc && dims[0] === v.W && !damage.startsWith("band-a")) {
+    const out = await T.decodeGrid(grid, v.W, v.H, 10); // SPEC 11: within 10 iterations
+    if (hex(out.decoded) !== v.decoded) throw new Error(`${name} does not decode`);
+  }
+  vectors.push({ ...v, name, damage, stream: null, W: dims[0], H: dims[1], grid });
 };
 const dataModules = (sym) => [...sym.kind.keys()].filter((i) => sym.kind[i] === 0);
 const orders = new Map();
 
-variant("p2-hole-typed", "flips: 40 data modules inverted, within the error bound of every block", (grid, sym) => {
+await variant("p2-hole-typed", "flips: 1.5% of the data modules inverted (LDPC)", (grid, sym) => {
   const data = dataModules(sym);
-  const flipped = Array.from({ length: 40 }, (_, k) => data[Math.floor(((k + 0.5) * data.length) / 40)]);
-  flipped.forEach((i) => (grid[i] ^= 1));
-  checkBlocks(sym, flipped.map((i) => orderOf(sym).indexOf(i) >> 3), (p) => p >> 1);
+  const count = Math.floor(data.length * 0.015);
+  for (let k = 0; k < count; k++) grid[data[Math.floor(((k + 0.5) * data.length) / count)]] ^= 1;
 });
-variant("p3-deflate", "erasures: 15 data module pairs set to the invalid level pair (1,1)", (grid, sym) => {
+await variant("p8-two-holes-brotli", "flips: 1% of the data modules with one color channel inverted (LDPC)", (grid, sym) => {
+  const data = dataModules(sym);
+  const count = Math.floor(data.length * 0.01);
+  for (let k = 0; k < count; k++) grid[data[Math.floor(((k + 0.5) * data.length) / count)]] ^= 1 << (k % 3);
+});
+await variant("p3-ldpc-deflate", "mixed: 1.5% of the data module pairs set to the invalid pair (1,1), 0.5% of the data modules shifted one level (LDPC)", (grid, sym) => {
+  const order = orderOf(sym);
+  const pairs = Math.floor(order.length / 2);
+  const erasures = Math.floor(pairs * 0.015);
+  for (let k = 0; k < erasures; k++) {
+    const q = 2 * Math.floor(((k + 0.5) * pairs) / erasures);
+    grid[order[q]] = grid[order[q + 1]] = 1;
+  }
+  const errors = Math.floor(order.length * 0.005);
+  for (let k = 0; k < errors; k++) {
+    const i = order[Math.floor(((k + 0.25) * order.length) / errors)];
+    grid[i] = grid[i] === 2 ? 1 : grid[i] + 1;
+  }
+});
+await variant("p3-deflate", "erasures: 15 data module pairs set to the invalid level pair (1,1), within the Reed-Solomon bound", (grid, sym) => {
   const order = orderOf(sym);
   const erased = [];
   for (let k = 0; k < 15; k++) {
@@ -55,13 +80,13 @@ variant("p3-deflate", "erasures: 15 data module pairs set to the invalid level p
   }
   checkBlocks(sym, erased, (p) => p);
 });
-variant("p2-hole-typed", "band-a: header band A erased to light, band B intact", (grid, sym) => {
+await variant("p2-hole-typed", "band-a: header band A erased to light, band B intact", (grid, sym) => {
   for (let i = 0; i < sym.N; i++) for (let r = 0; r < 8; r++) grid[r * sym.W + 8 + i] = 0;
 });
-variant("p8-two-holes-brotli", "hole-junk: hole modules filled with arbitrary symbols", (grid, sym) => {
+await variant("p8-two-holes-brotli", "hole-junk: hole modules filled with arbitrary symbols", (grid, sym) => {
   sym.kind.forEach((k, i) => k === 2 && (grid[i] = (i * 7 + 3) % 8));
 });
-variant("p8-two-holes-brotli", "mirrored: a mirror image read in the normal finder orientation, which is the transposed grid", (grid, sym) => {
+await variant("p8-two-holes-brotli", "mirrored: a mirror image read in the normal finder orientation, which is the transposed grid", (grid, sym) => {
   const t = Uint8Array.from({ length: sym.W * sym.H }, (_, i) => grid[(i % sym.H) * sym.W + Math.floor(i / sym.H)]);
   grid.set(t);
   return [sym.H, sym.W];

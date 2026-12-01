@@ -7,14 +7,17 @@
 
 Usage:
   tessera.py check vectors/vectors.json   run the writer and reader conformance checks (SPEC 11)
-  tessera.py --selftest                   check the Reed-Solomon errors and erasures decoder
+  tessera.py --selftest                   check the LDPC shifts and both error correction decoders
   tessera.py bench W H pal level          encode and decode a random payload that fills the capacity
+
+For tools: ldpc_dims, ldpc_shifts, ldpc_layers, ldpc_parity, ldpc_decode (SPEC 7.2, 7.3.1).
 """
 import json
 import random
 import sys
 import time
 import zlib
+from functools import lru_cache
 
 import brotli
 import numpy as np
@@ -126,6 +129,137 @@ def rs_decode(cw, p, erasures=()):
     return out if not any(peval(out[::-1], EXP[j]) for j in range(p)) else None
 
 
+def rs_correct(x, e, k, first):
+    """7.3.2: received blocks (rows of n bytes) with their erasures -> the k data bytes of each."""
+    x = x.copy()
+    p = x.shape[1] - k
+    bad = e.any(1) | (rs_parity(x[:, :k], p) != x[:, k:]).any(1)  # a zero remainder means zero syndromes
+    for i in np.flatnonzero(bad):
+        r = rs_decode(x[i].tolist(), p, np.flatnonzero(e[i]).tolist())
+        if r is None:
+            raise ValueError(f'RS block {first + i} uncorrectable ({e[i].sum()} erasures, p = {p})')
+        x[i] = r
+    return x[:, :k]
+
+
+# 7.3.1: LDPC
+SURE = 1e30  # confidence of a shortened bit
+
+
+def ldpc_dims(n, nb):
+    """7.2: lifting size Z, shortened bits s and transmitted information bits k of an n bit codeword."""
+    Z = -(-n // nb)
+    s = nb * Z - n
+    return Z, s, (nb - 3) * Z - s
+
+
+@lru_cache(None)
+def ldpc_shifts(nb, Z, strict=False):
+    """7.3.1: circulant shift of every block, rows 0..2 by block columns 0..nb-1, None where empty.
+    strict raises instead of taking a draw after 65536 rejected ones (selftest)."""
+    st = (0x2545F491 + 65536 * nb + Z) % (1 << 32) or 1
+
+    def step():  # 7.5, outputting the full 32 bit state
+        nonlocal st
+        st ^= st << 13 & 0xFFFFFFFF
+        st ^= st >> 17
+        st ^= st << 5 & 0xFFFFFFFF
+        return st
+
+    d01, d12, d02 = {0, 1}, {0, Z - 1}, {0}  # used shift differences of rows (0,1), (1,2), (0,2)
+    info = []
+    for c in range(nb - 3):
+        rejected = 0
+        while True:
+            a, b, d = step() % Z, step() % Z, step() % Z
+            if (a - b) % Z not in d01 and (b - d) % Z not in d12 and (a - d) % Z not in d02:
+                break
+            if rejected == 65536:  # taken as it is
+                if strict:
+                    raise ValueError(f'shift draw fallback at nb {nb}, Z {Z}, column {c}')
+                break
+            rejected += 1
+        d01.add((a - b) % Z)
+        d12.add((b - d) % Z)
+        d02.add((a - d) % Z)
+        info.append((a, b, d))
+    a, b, d = zip(*info)
+    return a + (1, 0, None), b + (0, 0, 0), d + (1, None, 0)  # then P0, P1, P2
+
+
+@lru_cache(None)
+def ldpc_layers(nb, Z):
+    """7.3.1: per block row, the frame bit of each (nonempty block, check j): bit c*Z + (j + t) mod Z."""
+    j = np.arange(Z)
+    return [np.array([c * Z + (j + t) % Z for c, t in enumerate(row) if t is not None]) for row in ldpc_shifts(nb, Z)]
+
+
+def ldpc_parity(u, nb, Z):
+    """7.3.1, the encoder: (nb-3)*Z information bits u, shortened zeros included, one codeword per column if 2D
+    -> the 3*Z parity bits P0, P1, P2 that follow u in the frame."""
+    t = ldpc_shifts(nb, Z)
+    u = np.asarray(u, np.uint8)
+    blocks = u.reshape(nb - 3, Z, *u.shape[1:])
+    L = [np.zeros_like(blocks[0]) for _ in range(3)]
+    for r in range(3):
+        for c in range(nb - 3):
+            L[r] ^= np.roll(blocks[c], -t[r][c], axis=0)  # u_c[j + shift(r, c)]
+    p0 = L[0] ^ L[1] ^ L[2]
+    p0next = np.roll(p0, -1, axis=0)  # P0[j + 1]
+    return np.concatenate([p0, L[0] ^ p0next, L[2] ^ p0next])
+
+
+def ldpc_decode(llr, nb, Z, iters=50, alpha=0.8):
+    """7.3.1 (informative): layered normalized min sum on frame confidences (nb*Z, codewords), positive for 0, 0 when erased.
+    Returns the hard decisions and, per codeword, whether every check holds."""
+    layers = ldpc_layers(nb, Z)
+    L = np.array(llr, np.float32).reshape(nb * Z, -1)
+    msg = [np.zeros(idx.shape + L.shape[1:], np.float32) for idx in layers]
+    for _ in range(iters):
+        for idx, m in zip(layers, msg):
+            x = L[idx] - m  # (blocks, Z, codewords): bit to check, one bit per block in each check
+            a = np.abs(x)
+            m1 = a.min(0)
+            eq = a == m1
+            m2 = np.where(eq.sum(0) > 1, m1, np.where(eq, np.inf, a).min(0))  # smallest of the others at the minimum
+            m[...] = alpha * np.where(eq, m2, m1)  # check to bit: the smallest other magnitude...
+            neg = x < 0
+            np.negative(m, out=m, where=neg ^ np.logical_xor.reduce(neg, 0))  # ...with the sign of the others
+            L[idx] = x + m
+        hard = L < 0
+        ok = ~np.any([np.logical_xor.reduce(hard[idx], 0).any(0) for idx in layers], 0)
+        if ok.all():
+            break
+    return hard.astype(np.uint8), ok
+
+
+def ldpc_codewords(info, n, nb):
+    """7.2, 7.3.1: rows of k information bits -> rows of the n transmitted bits: the information bits, P0, P1, P2."""
+    Z, s, k = ldpc_dims(n, nb)
+    u = np.zeros(((nb - 3) * Z, len(info)), np.uint8)
+    u[:k] = info.T  # the shortened bits stay 0 and are not transmitted
+    return np.hstack([info, ldpc_parity(u, nb, Z).T])
+
+
+def ldpc_correct(x, e, nb, first):
+    """7.3.1: received codewords (rows of n bits) with their erasures -> the k information bits of each."""
+    Z, s, k = ldpc_dims(x.shape[1], nb)
+    f = np.zeros((nb * Z, len(x)), np.uint8)  # frames, the shortened bits 0
+    f[:k], f[k + s:] = x[:, :k].T, x[:, k:].T
+    i = (nb - 3) * Z
+    # a frame is a codeword when its parity is the encoder's: only the others need the decoder
+    bad = np.flatnonzero(e.any(1) | (ldpc_parity(f[:i], nb, Z) != f[i:]).any(0))
+    if len(bad):
+        llr = 1 - 2 * f[:, bad].astype(np.float32)  # hard reads at confidence 1
+        llr[:k][e[bad, :k].T] = 0
+        llr[k + s:][e[bad, k:].T] = 0
+        llr[k:k + s] = SURE
+        f[:, bad], ok = ldpc_decode(llr, nb, Z)
+        if not ok.all():
+            raise ValueError(f'LDPC codeword {first + bad[~ok][0]} not decoded in 50 iterations')
+    return f[:k].T
+
+
 def scrambler(count):
     """7.5: xorshift32 output bytes 0 .. count-1, counting from the seed."""
     s, out = 0x2545F491, bytearray(count)
@@ -218,22 +352,41 @@ def from_cell_order(v, H, W):  # inverse of cell_order
     return v.reshape(H2 // 2, W4 // 4, 2, 4).transpose(0, 2, 1, 3).reshape(H2, W4)[:H, :W]
 
 
-def blocks(pal, M, level):
-    """7.2: T, C and the RS blocks as groups (count, n, p) of equal blocks, in block order."""
+def codewords(pal, M, level):
+    """7.2: T, whether the data uses LDPC, the codewords as groups (count, n, k) of equal ones in codeword order, and K.
+    n and k count bits for LDPC, bytes for Reed-Solomon."""
     T = (M, M // 2 * 3, 3 * M)[pal]
-    C = T // 8
-    B = -(-C // 255)
+    ldpc = T >= 4096
+    total = T if ldpc else T // 8
+    B = -(-total // (8192 if ldpc else 255))
     if not B:
-        return T, C, []
-    sizes = ((C % B, C // B + 1), (B - C % B, C // B))  # n_i = C/B + 1 for i < C mod B
-    return T, C, [(count, n, -(-(n << level) // 16)) for count, n in sizes if count]
+        return T, ldpc, [], 0
+    sizes = [(c, n) for c, n in ((total % B, total // B + 1), (B - total % B, total // B)) if c]  # +1 for i < total mod B
+    if ldpc:
+        groups = [(c, n, ldpc_dims(n, 48 >> level)[2]) for c, n in sizes]
+        return T, True, groups, sum(c * k for c, _, k in groups) // 8
+    groups = [(c, n, n - ((n << level) + 15) // 16) for c, n in sizes]  # k = n - ceil(n * 2^level / 16)
+    return T, False, groups, sum(c * k for c, _, k in groups)
 
 
-def interleave_order(groups):
-    """7.4: for each interleaved byte, its index in the codewords concatenated in block order."""
-    n = np.repeat([g[1] for g in groups], [g[0] for g in groups])  # n_i
-    j = np.arange(n.max())[:, None]
-    return (np.cumsum(n) - n + j)[j < n]  # byte j of block i, j outer, i inner
+def chunks(groups, size=512):
+    """Runs of at most size equal codewords as (rows, n, k), in codeword order; bounds the temporaries."""
+    row = 0
+    for c, n, k in groups:
+        for a in range(row, row + c, size):
+            yield slice(a, min(a + size, row + c)), n, k
+        row += c
+
+
+def interleave(X, total):
+    """7.4: X has one codeword per row, the longer ones first; unit j of every codeword in turn, j outer."""
+    return X.T.ravel()[:total]  # only the last unit row is cut short
+
+
+def deinterleave(units, groups):  # 7.4 in reverse: one codeword per row, zero padded
+    Xt = np.zeros((groups[0][1], sum(c for c, _, _ in groups)), units.dtype)
+    Xt.reshape(-1)[:len(units)] = units
+    return Xt.T
 
 
 def to_modules(pal, bits, M):
@@ -248,22 +401,20 @@ def to_modules(pal, bits, M):
     return vals
 
 
-def from_modules(pal, vals, C):
-    """7.6 in reverse: data module symbols -> the first C scrambled bytes, and which of them are erasures.
-    5: symbols outside the palette and the P3 pair (1,1) are erasures, and so is every byte holding one of their bits."""
+def from_modules(pal, vals):
+    """7.6 in reverse: data module symbols -> the T scrambled bits, and which of them are erased.
+    5: symbols outside the palette and the P3 pair (1,1) are erasures."""
     if pal == 0:
-        bits, bad = vals & 1, vals > 1
+        return vals & 1, vals > 1
+    if pal == 1:
+        q = len(vals) // 2
+        a, b = vals[0:2 * q:2], vals[1:2 * q:2]
+        codes = P3_DEC[np.where((a < 3) & (b < 3), 3 * a + b, 4)]
     else:
-        if pal == 1:
-            q = len(vals) // 2
-            a, b = vals[0:2 * q:2], vals[1:2 * q:2]
-            codes = P3_DEC[np.where((a < 3) & (b < 3), 3 * a + b, 4)]
-        else:
-            codes = np.where(vals < 8, vals, 8)
-        bad = np.repeat(codes > 7, 3)
-        bits = codes[:, None] >> np.array([2, 1, 0], np.uint8)  # first bit is the MSB
-        bits &= 1
-    return np.packbits(bits.ravel()[:8 * C]), bad[:8 * C].reshape(C, 8).any(1)
+        codes = np.where(vals < 8, vals, 8)
+    bits = codes[:, None] >> np.array([2, 1, 0], np.uint8)  # first bit is the MSB
+    bits &= 1
+    return bits.ravel(), np.repeat(codes > 7, 3)
 
 
 def header_bytes(W, H, pal, level, holes):  # 6, before scrambling
@@ -283,20 +434,22 @@ def encode(stream, W, H, pal, level, holes):
     cells = cell_order(m, HOLE)
     is_data = cells == DATA
     M = int(is_data.sum())
-    T, C, groups = blocks(pal, M, level)
-    K = sum(c * (n - p) for c, n, p in groups)
+    T, ldpc, groups, K = codewords(pal, M, level)
     if K < 7 or len(stream) > K:
         raise ValueError(f'stream of {len(stream)} bytes, capacity K = {K} (7.2)')
     s = np.frombuffer(bytes(stream) + bytes(K - len(stream)), np.uint8)
-    cws, at = [], 0
-    for c, n, p in groups:  # 7.2, 7.3: one block per row
-        d = s[at:at + c * (n - p)].reshape(c, n - p)
-        at += d.size
-        cws.append(np.hstack([d, rs_parity(d, p)]).ravel())
+    if ldpc:  # 7.2: bits, MSB first, then zero bits up to sum(k_i)
+        s = np.unpackbits(s, count=sum(c * k for c, _, k in groups))
+    X = np.zeros((sum(c for c, _, _ in groups), groups[0][1]), np.uint8)
+    at = 0
+    for rows, n, k in chunks(groups):  # 7.2, 7.3: one codeword per row
+        info = s[at:at + (rows.stop - rows.start) * k].reshape(-1, k)
+        at += info.size
+        X[rows, :n] = ldpc_codewords(info, n, 48 >> level) if ldpc else np.hstack([info, rs_parity(info, n - k)])
+    units = interleave(X, sum(c * n for c, n, _ in groups))  # 7.4
     nbytes = (T + 7) // 8
     scr = scrambler(max(N, nbytes))
-    b = np.zeros(nbytes, np.uint8)
-    b[:C] = np.concatenate(cws)[interleave_order(groups)]  # 7.4
+    b = np.packbits(units) if ldpc else np.concatenate([units, np.zeros(nbytes - len(units), np.uint8)])
     bits = np.unpackbits(b ^ scr[:nbytes])[:T]  # 7.5
     cells[is_data] = to_modules(pal, bits, M)  # 7.6
     g = from_cell_order(cells, H, W)
@@ -369,31 +522,30 @@ def read_header(g):
 
 
 def read_data(g, W, H, pal, level, holes):
-    """7 in reverse: modules -> bytes with erasures -> unscramble -> deinterleave -> RS -> content stream."""
+    """7 in reverse: modules -> bits with erasures -> unscramble -> deinterleave -> correct -> content stream."""
     m, N = layout(W, H, pal, holes)
     vals = cell_order(g, 0)[cell_order(m, HOLE) == DATA]  # 4.6
-    T, C, groups = blocks(pal, len(vals), level)
-    if sum(c * (n - p) for c, n, p in groups) < 7:
+    T, ldpc, groups, K = codewords(pal, len(vals), level)
+    if K < 7:
         raise ValueError('K < 7 (7.2)')
-    raw, erased = from_modules(pal, vals, C)
-    order = interleave_order(groups)
-    cw, er = np.empty(C, np.uint8), np.empty(C, bool)
-    cw[order], er[order] = raw ^ scrambler(C), erased  # 7.5, then 7.4 in reverse
-    stream, at, first = [], 0, 0
-    for c, n, p in groups:
-        rows, rer = cw[at:at + c * n].reshape(c, n), er[at:at + c * n].reshape(c, n)
-        at += c * n
-        # a zero remainder means zero syndromes: only the other blocks need the decoder
-        bad = rer.any(1) | (rs_parity(rows[:, :n - p], p) != rows[:, n - p:]).any(1)
-        # ponytail: damaged blocks decode one at a time, about 4 ms each (1.5 min for a 4096x4096 symbol damaged in every block); vectorize rs_decode if that matters
-        for i in np.flatnonzero(bad):
-            r = rs_decode(rows[i].tolist(), p, np.flatnonzero(rer[i]).tolist())
-            if r is None:
-                raise ValueError(f'RS block {first + i} uncorrectable ({rer[i].sum()} erasures, p = {p})')
-            rows[i] = r
-        first += c
-        stream.append(rows[:, :n - p].ravel())
-    return parse_stream(np.concatenate(stream).tobytes())
+    units, er = from_modules(pal, vals)
+    scr = scrambler((T + 7) // 8)
+    if ldpc:  # 7.5
+        units ^= np.unpackbits(scr, count=T)
+    else:  # 7.5; 8.7: a byte with an erased bit is an erased byte
+        C = T // 8
+        units, er = np.packbits(units[:8 * C]) ^ scr[:C], er[:8 * C].reshape(C, 8).any(1)
+    X = deinterleave(units, groups)  # 7.4
+    del units
+    E = deinterleave(er, groups)
+    del er
+    data, at = np.empty(sum(c * k for c, _, k in groups), np.uint8), 0
+    for rows, n, k in chunks(groups):  # 7.3
+        x, e = X[rows, :n], E[rows, :n]
+        d = (ldpc_correct(x, e, 48 >> level, rows.start) if ldpc else rs_correct(x, e, k, rows.start)).ravel()
+        data[at:at + d.size] = d
+        at += d.size
+    return parse_stream((np.packbits(data[:8 * K]) if ldpc else data).tobytes())  # 7.2: the first K bytes
 
 
 def leb128(s, at):  # 7.1: unsigned, minimal, 1..8 bytes
@@ -503,6 +655,19 @@ def selftest():
         for i in idx:
             bad[i] ^= rnd.randrange(1, 256) if i in idx[s:] else rnd.randrange(256)
         assert rs_decode(bad, p, idx[:s]) == cw, (n, p, s, e)
+    for level in range(4):  # 7.3.1: every lifting size of 7.2 draws its shifts without the fallback, free of 4-cycles
+        nb = 48 >> level
+        for Z in range(-(-4096 // nb), -(-8192 // nb) + 1):
+            t = ldpc_shifts(nb, Z, strict=True)
+            for r, q in ((0, 1), (1, 2), (0, 2)):
+                diff = [(a - b) % Z for a, b in zip(t[r], t[q]) if a is not None and b is not None]
+                assert len(set(diff)) == len(diff), (nb, Z, r, q)
+    rng = np.random.default_rng(1)  # the decoder repairs bit errors and erasures well inside its threshold
+    for level, (errors, erasures) in enumerate(((0.001, 0.005), (0.003, 0.015), (0.006, 0.03), (0.015, 0.06))):
+        nb, n = 48 >> level, int(rng.integers(4096, 8193))
+        info = rng.integers(0, 2, (8, ldpc_dims(n, nb)[2]), np.uint8)
+        x = ldpc_codewords(info, n, nb)
+        assert (ldpc_correct(x ^ (rng.random(x.shape) < errors), rng.random(x.shape) < erasures, nb, 0) == info).all()
     print('selftest pass')
     return 0
 
@@ -515,7 +680,7 @@ def bench(W, H, pal, level):
         return bytes([n & 0x7F | 0x80]) + leb(n >> 7) if n > 0x7F else bytes([n])
 
     m, _ = layout(W, H, pal, [])
-    K = sum(c * (n - p) for c, n, p in blocks(pal, int((m == DATA).sum()), level)[2])
+    K = codewords(pal, int((m == DATA).sum()), level)[3]
     P = next(P for P in range(K - 7, -1, -1) if 5 + 2 * len(leb(P)) + P <= K)
     payload = random.randbytes(P)
     stream = b'\0' + 2 * leb(P) + payload + zlib.crc32(payload).to_bytes(4, 'big')

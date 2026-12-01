@@ -1,7 +1,7 @@
-# Tessera symbology, draft v0.2
+# Tessera symbology, draft v0.3
 
 Status: brainstorm draft, not frozen. License: BSD 3-Clause (`LICENSE`).
-v1 protects the data with LDPC and keeps Reed-Solomon for the header (Appendix A). Until the LDPC family is specified (open question 1), sections 7.2 to 7.4 describe the Reed-Solomon draft, and symbols written by the draft will not decode with v1 readers.
+The data is protected by LDPC, the header and symbols under 4096 data bits by Reed-Solomon (section 7.3, Appendix A).
 "Tessera" is a working name (see [open questions](#13-open-questions-and-decision-gates)).
 
 ## 1. Scope
@@ -234,7 +234,9 @@ Readers MUST reject a header with an unknown version, palette code 3, only one 1
 
 ## 7. Data encoding
 
-Encoding runs in this order: content stream (7.1), split into blocks (7.2), Reed-Solomon parity per block (7.3), interleave (7.4), scramble (7.5), map to modules (7.6).
+Encoding runs in this order: content stream (7.1), codewords (7.2), error correction per codeword (7.3), interleave (7.4), scramble (7.5), map to modules (7.6).
+Symbols with `T >= 4096` data bits protect the data with LDPC, on bits (7.3.1).
+Smaller symbols use Reed-Solomon, on bytes (7.3.2), the code of the header.
 
 ### 7.1 Content stream
 
@@ -266,39 +268,87 @@ Readers:
 Brotli streams MUST NOT use the large window extension.
 The CRC covers the decoded payload on purpose: it also catches a faulty decompressor, which matters for a standard with independent implementations in many languages.
 
-### 7.2 Capacity and blocks
+### 7.2 Capacity and codewords
+
+The data bit count `T` follows from the data module count `M`. Any symbol with data capacity `K < 7` is invalid.
 
 ```
 T   = M          for P2
 T   = (M/2) * 3  for P3
 T   = 3 * M      for P8
+```
+
+LDPC symbols (`T >= 4096`), with the level code `0..3` for E6 to E50:
+
+```
+nb  = 48, 24, 12, 6 by level                     base matrix columns, code rate (nb - 3) / nb
+B   = ceil(T / 8192)                             number of codewords
+n_i = T/B + (1 if i < T mod B else 0)            transmitted bits of codeword i, i = 0..B-1
+Z_i = ceil(n_i / nb)                             lifting size
+s_i = nb * Z_i - n_i                             shortened information bits
+k_i = (nb - 3) * Z_i - s_i                       transmitted information bits
+K   = (sum of k_i) / 8                           data capacity in bytes
+```
+
+The content stream, padded to `K` bytes and then with `sum(k_i) - 8K` zero bits, is split in order, MSB first: codeword 0 takes the first `k_0` bits, codeword 1 the next `k_1`, and so on.
+So `4096 <= n_i <= 8192`, and `Z_i` ranges from `ceil(4096/nb)` to `ceil(8192/nb)`.
+
+Reed-Solomon symbols (`T < 4096`):
+
+```
 C   = T / 8                                total codeword bytes
 B   = ceil(C / 255)                        number of RS blocks
 n_i = C/B + (1 if i < C mod B else 0)      length of block i, i = 0..B-1
-p_i = ceil(n_i * 2^level / 16)            parity bytes of block i, level code 0..3
+p_i = ceil(n_i * 2^level / 16)            parity bytes of block i
 k_i = n_i - p_i                            data bytes of block i
-K   = sum of k_i                           data capacity
+K   = sum of k_i                           data capacity in bytes
 ```
 
-A symbol with `K < 7` is invalid.
 The content stream, padded to `K`, is split in order: block 0 takes the first `k_0` bytes, block 1 the next `k_1`, and so on.
 
-Per block, errors `e` and erasures `s` are corrected when `2e + s <= p_i`.
-A symbol fails when any block fails, so large symbols tolerate less random damage than one block:
+Reed-Solomon corrects `e` errors and `s` erasures per block when `2e + s <= p_i`.
+LDPC has no exact bound: what it corrects depends on the decoder and on the confidence of each bit.
+With soft values, LDPC tolerates several times the module error rate of Reed-Solomon at the same parity (Appendix A, `tools/ecc_sim.py`).
 
-| level | parity | max per block, errors | max per block, erasures | iid byte errors at 1% symbol failure, 1 block / 100 / 11000 blocks |
-|---|---|---|---|---|
-| E6 | 1/16 | 3.125% | 6.25% | 1.4% / 0.7% / 0.4% |
-| E12 | 1/8 | 6.25% | 12.5% | 3.5% / 2.3% / 1.6% |
-| E25 | 1/4 | 12.5% | 25% | 8.5% / 6.4% / 5.1% |
-| E50 | 1/2 | 25% | 50% | 19.4% / 16.2% / 14.0% |
+### 7.3 Error correction
 
-`tools/capacity.py` computes the random error tolerance for any symbol.
+#### 7.3.1 LDPC
 
-### 7.3 Reed-Solomon
+The frame of codeword `i` is `nb * Z` bits, with `Z = Z_i`: the `(nb - 3) * Z` information bits `u`, then the parity blocks `P0`, `P1` and `P2` of `Z` bits each.
+Its parity check matrix has 3 block rows and `nb` block columns of `Z × Z` blocks, and indexes frame bits.
+Block columns `0` to `nb - 4` are information columns; columns `nb - 3`, `nb - 2` and `nb - 1` are the parity columns `P0`, `P1` and `P2`.
+A nonempty block is a circulant with shift `t`: check `r*Z + j` covers frame bit `c*Z + ((j + t) mod Z)`, for `j = 0..Z-1`.
+`shift(r, c)` below is the table entry of block row `r` and column `c`.
 
-The header uses this code in v1. For the data, v1 replaces it with LDPC (open question 1).
+| block column | row 0 | row 1 | row 2 |
+|---|---|---|---|
+| information column `c` | `a_c` | `b_c` | `d_c` |
+| `P0` | 1 | 0 | 1 |
+| `P1` | 0 | 0 | empty |
+| `P2` | empty | 0 | 0 |
 
+The shifts `a_c`, `b_c`, `d_c` come from xorshift32 (the steps of section 7.5) seeded with `(0x2545F491 + 65536*nb + Z) mod 2^32`, or 1 if that is 0; each step outputs the full 32 bit state.
+Three sets of used differences start as `D01 = {0, 1}`, `D12 = {0, Z-1}` and `D02 = {0}`, which covers the parity columns.
+For `c = 0..nb-4`, draw `a`, `b`, `d` (three steps, each `mod Z`, in that order) until `(a - b) mod Z` is not in `D01`, `(b - d) mod Z` not in `D12` and `(a - d) mod Z` not in `D02`; then take them as `a_c`, `b_c`, `d_c` and add the three differences to their sets.
+This makes the matrix free of 4-cycles.
+At the lifting sizes of section 7.2 no column needs more than 65536 draws; the reference self tests check every size.
+
+The `(nb - 3) * Z` information bits `u` are the `k_i` transmitted information bits followed by the `s_i` shortened bits, which are 0 and never transmitted.
+With `u_c[j]` bit `j` of block `c` and all indices mod `Z`, the parity follows in linear time:
+
+```
+L_r[j] = XOR over information columns c of u_c[j + shift(r, c)]     for r = 0, 1, 2
+P0[j]  = L_0[j] XOR L_1[j] XOR L_2[j]
+P1[j]  = L_0[j] XOR P0[j + 1]
+P2[j]  = L_2[j] XOR P0[j + 1]
+```
+
+The transmitted codeword is the `k_i` information bits followed by `P0`, `P1` and `P2`, `n_i` bits in all.
+Decoders are not specified. The references use layered normalized min sum (factor 0.8, up to 50 iterations) on per bit confidences, with confidence 0 for erasures and certainty for the shortened bits.
+
+#### 7.3.2 Reed-Solomon
+
+The header and symbols with `T < 4096` use this code.
 The field is GF(2^8) with primitive polynomial `x^8 + x^4 + x^3 + x^2 + 1` (0x11D) and generator element α = 2.
 For `p` parity bytes the generator polynomial is `g(x) = (x - α^0)(x - α^1)...(x - α^(p-1))`.
 Codewords are systematic: the data bytes, then the remainder of `data(x) · x^p` divided by `g(x)`, highest degree first.
@@ -307,12 +357,12 @@ Readers need an errors and erasures decoder, which most QR decoders (ZXing, jsQR
 
 ### 7.4 Interleaving
 
-Codewords are interleaved by byte, block cyclic, as in QR Code:
+Codewords are interleaved block cyclic, as in QR Code: by bit for LDPC, by byte for Reed-Solomon.
 
 ```
 for j in 0 .. max(n_i) - 1:
     for i in 0 .. B - 1:
-        if j < n_i: emit byte j of codeword i
+        if j < n_i: emit unit j of codeword i
 ```
 
 ### 7.5 Scrambler
@@ -329,8 +379,8 @@ output s & 0xFF
 
 The first 8 output bytes are `3A AB AC 26 AF 23 1A 71`.
 
-The data bit stream is the `C` interleaved bytes followed by `T - 8C` zero bits.
-Byte `i` of the bit stream (the last one padded to 8 bits) is XORed with scrambler output byte `i`, counting from the seed: the header and the data each start their own sequence at the seed.
+The data bit stream is the `T` interleaved bits for LDPC, or the `C` interleaved bytes followed by `T - 8C` zero bits for Reed-Solomon.
+Byte `i` of the bit stream (bits `8i` to `8i+7`, MSB first, the last one padded to 8 bits) is XORed with scrambler output byte `i`, counting from the seed: the header and the data each start their own sequence at the seed.
 All parity, the header's included, is computed before scrambling.
 There is no mask selection: the scrambler makes every symbol statistically uniform, which also gives readers every palette color in every neighborhood for local calibration.
 
@@ -350,8 +400,8 @@ The first `T` scrambled bits are mapped to data modules in the order of section 
 4. Read part B, when present, along the timing track. With `W` and `H` known, refine the pitch from the finder distances.
 5. Predict all alignment pattern positions from the finders and the corner pattern, then refine from the nearest known patterns outward, checking each grid index. This handles perspective, lens distortion and non flat surfaces.
 6. Calibrate the palette from the swatches, then track it locally with the data modules themselves (the scrambler makes every color appear everywhere), which handles uneven lighting. For P8, estimate a position offset per color channel, which covers plate misregistration and lateral chromatic aberration.
-7. Mark modules whose color is ambiguous as erasures. Erasures cost one parity byte, errors cost two.
-8. Unscramble, deinterleave, decode the RS blocks, parse the content stream, decompress within the decoded length, verify the CRC.
+7. Give every data bit a confidence from its sampled color. Ambiguous modules and flagged glare or smudges get confidence 0: erasures, which LDPC needs to beat Reed-Solomon on blobs. For Reed-Solomon, a byte with an erased bit is an erased byte.
+8. Unscramble, deinterleave, decode the codewords, parse the content stream, decompress within the decoded length, verify the CRC.
 
 If band A and band B decode to different valid headers, a reader MAY try both; the CRC decides.
 
@@ -389,7 +439,7 @@ Codec output is not required to be identical across writers.
 
 Reader conformance:
 
-- A reader MUST decode every test vector module grid, including the variants with injected errors and erasures within the bounds of section 7.2.
+- A reader MUST decode every test vector module grid, including the damaged variants. Damage in Reed-Solomon vectors stays within the bounds of section 7.2. Damaged LDPC vectors decode with layered normalized min sum (factor 0.8, block rows in order) on confidences ±1, and 0 for erasures, within 10 iterations.
 - It MUST support all palettes, codecs, holes and mirrored grids. A mirror image read with the finders in their normal orientation gives the transposed grid.
 - It MUST accept symbols up to 4096×4096 modules and decoded payloads up to 16 MiB. It MAY accept larger ones.
 - Image capture quality is not a conformance matter; a grading method is an open question.
@@ -398,32 +448,32 @@ Test vectors live in `vectors/vectors.json`, described in `vectors/README.md`.
 
 ## 12. Capacity
 
-Payload bytes with codec none, by symbol size, from `tools/capacity.py --table`:
+Payload bytes with codec none, by symbol size, from `tools/capacity.py --table`. Symbols up to 64 × 64 use Reed-Solomon for the data, larger ones LDPC:
 
-| W × H | P2 data | P2 E6 | P2 E25 | P2 E50 | P3 E25 | P8 E6 | P8 E25 | P8 E50 | E25 iid byte / P2 module errors |
-|---|---|---|---|---|---|---|---|---|---|
-| 25 × 25 | 42.2% | 23 | 17 | 9 | - | - | - | - | 4.05% / 0.52% |
-| 29 × 29 | 57.1% | 49 | 38 | 23 | 50 | 134 | 107 | 69 | 5.02% / 0.64% |
-| 64 × 64 | 88.1% | 412 | 328 | 216 | 486 | 1233 | 981 | 651 | 7.74% / 1.00% |
-| 177 × 177 | 96.3% | 3522 | 2817 | 1872 | 4208 | 10557 | 8442 | 5616 | 6.91% / 0.89% |
-| 256 × 192 | 96.3% | 5521 | 4417 | 2943 | 6609 | 16585 | 13227 | 8817 | 6.87% / 0.89% |
-| 800 × 600 | 97.4% | 54732 | 43692 | 29199 | 65594 | 164224 | 131200 | 87365 | 6.14% / 0.79% |
-| 1600 × 1200 | 97.5% | 219212 | 175148 | 116575 | 262778 | 657663 | 525567 | 349493 | 5.71% / 0.73% |
-| 3200 × 2400 | 97.5% | 877232 | 701024 | 466206 | 1051561 | 2631707 | 2103131 | 1398513 | 5.33% / 0.68% |
-| 8000 × 6000 | 97.5% | 5485239 | 4383591 | 2914764 | 6575348 | 16455718 | 13150774 | 8744318 | 4.90% / 0.63% |
+| W × H | P2 data | P2 E6 | P2 E25 | P2 E50 | P3 E25 | P8 E6 | P8 E25 | P8 E50 |
+|---|---|---|---|---|---|---|---|---|
+| 25 × 25 | 42.2% | 23 | 17 | 9 | - | - | - | - |
+| 29 × 29 | 57.1% | 49 | 38 | 23 | 50 | 134 | 107 | 69 |
+| 64 × 64 | 88.1% | 412 | 328 | 216 | 488 | 1234 | 985 | 654 |
+| 177 × 177 | 96.3% | 3525 | 2818 | 1876 | 4223 | 10570 | 8455 | 5634 |
+| 256 × 192 | 96.3% | 5534 | 4425 | 2946 | 6631 | 16591 | 13272 | 8844 |
+| 800 × 600 | 97.4% | 54758 | 43796 | 29193 | 65680 | 164267 | 131372 | 87577 |
+| 1600 × 1200 | 97.5% | 219215 | 175419 | 116938 | 263119 | 657705 | 526250 | 350806 |
+| 3200 × 2400 | 97.5% | 877294 | 701957 | 467946 | 1052541 | 2632004 | 2105348 | 1403828 |
+| 8000 × 6000 | 97.5% | 5485917 | 4388445 | 2924436 | 6582917 | 16457879 | 13165847 | 8774328 |
 
 QR version 40 (177 × 177) holds 2953 bytes at L and 2331 at M.
-At equal parity the Tessera layout holds about 2% more than QR: the gains come from color, compression and size, not from the layout.
+The gains come from color, compression, size and LDPC, which needs about a quarter of the parity for the same robustness (Appendix A), not from the layout.
 
 What one capture can hold, with a 4:3 symbol at 90% of the frame height, 3 pixels per module for P2 and 4.5 for P8:
 
 | capture | P2 symbol | P2 E25 | P8 symbol | P8 E25 |
 |---|---|---|---|---|
-| 1080p video frame | 432 × 324 | 12.7 KB | 288 × 216 | 16.8 KB |
-| 4K video frame | 864 × 648 | 51.0 KB | 576 × 432 | 67.9 KB |
-| 12 MP still | 1200 × 900 | 98 KB | 800 × 600 | 131 KB |
+| 1080p video frame | 432 × 324 | 12.7 KB | 288 × 216 | 16.9 KB |
+| 4K video frame | 864 × 648 | 51.1 KB | 576 × 432 | 68.0 KB |
+| 12 MP still | 1200 × 900 | 99 KB | 800 × 600 | 131 KB |
 
-These are best cases on a tripod.
+These are best cases on a tripod, at E25. LDPC symbols on a clean capture can run at E6 for about 25% more.
 Handheld captures need 4 to 5 pixels per module for P2 and 6 to 8 for P8.
 48 MP and 200 MP phone sensors bin to about 12 MP, and phone lenses rarely resolve more.
 JPEG and HEIC store chroma at half resolution, so P8 beats P2 per sensor pixel only below about 5.2 pixels per module.
@@ -435,7 +485,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 
 ## 13. Open questions and decision gates
 
-1. **LDPC code family.** Decided: v1 protects the data with LDPC and keeps Reed-Solomon for the header (Appendix A). Open: a specifiable quasi cyclic family with a dual diagonal (IRA) or protograph structure, fixed shift tables per level, a deterministic lifting and shortening rule, a linear time encoder, and a check of every lifting size with `tools/ecc_sim.py`. Candidates: our own tables, or CCSDS AR4JA and C2 (the NASA/Caltech ARA patent US 7,343,539 is listed as expired; verify freedom to operate). Avoid 5G NR LDPC (licensed patents). Readers must output per module confidence and flag glare and smudges as erasures. The capture bench must confirm that real errors are mostly soft and flaggable rather than confident bursts such as grid slips or JPEG blocks; if not, revisit.
+1. **LDPC on real photos.** Section 7.3.1 specifies the code. Open: the capture bench must confirm that real errors are mostly soft and flaggable rather than confident bursts such as grid slips or JPEG blocks; error floors below a codeword failure rate of 1e-4 are untested; an optimized protograph could gain about 0.5 dB at E50.
 2. **Name.** `Data Matrix`, `Grid Matrix` and `Ultracode` are existing symbologies. `QR Code` is a DENSO WAVE trademark, so names with QR (QR2, QRZ, dataQR, byteQR) invite trouble; QRZ is also a well known ham radio site. `ByteMatrix` is a ZXing class. `Tessera` collides with Tessera Technologies (now Adeia), Google's transparency log library and Tessera Labs, but stays for now. Screened alternatives, free on npm and PyPI: intarsia (no collision found), chromatrix (two games), cosmati.
 3. **Interleaver.** Block cyclic beats a golden ratio stride and a random permutation under 2D burst damage, but it degrades when the bytes per cell row share a large factor with `B`. A 2D lattice assignment over cells is slightly better on column bands, but its blocks come out unequal and above 255 bytes, so it would need a balancing step. Decide with `tools/burst_sim.py` on the final layout.
 4. **Finder ratio.** The finders match QR Code, so phone QR scanners will lock on and silently fail. That is harmless alone, but it may disturb a bootstrap QR code placed in a hole (README). Test, and change the ratio if needed.
@@ -457,7 +507,8 @@ Beyond one capture, the size limit becomes the number of captures (open question
 - **Why a scrambler and no masks:** one deterministic step instead of mask evaluation in every writer; compressed payloads are already random.
 - **Why block cyclic interleaving and 4×2 cells:** compact bytes limit how many bytes a blob of damage touches, and block cyclic spreads them evenly over the blocks.
 - **Why orthogonal header bands with timing:** a single straight defect must not kill both copies, and the header is read before the geometry is known.
-- **Why LDPC for the data and Reed-Solomon for the header:** `tools/ecc_sim.py` models a camera channel on the real layout: Gaussian noise on the sampled levels plus glare blobs. At equal parity, soft min sum LDPC decodes at 5 to 10 times the module error rate that Reed-Solomon with erasures survives, from 64×64 to 1000×800 symbols, and at equal robustness it needs about a quarter of the parity. Reed-Solomon only wins where blobs read as confident wrong bits, which is why readers flag them as erasures. The header stays Reed-Solomon: it is tiny, read before any calibration, and its exact bound `2e + s <= p` keeps it simple.
+- **Why LDPC for the data and Reed-Solomon for the header:** `tools/ecc_sim.py` models a camera channel on the real layout: Gaussian noise on the sampled levels plus glare blobs. At equal parity, soft min sum LDPC decodes at 5 to 10 times the module error rate that Reed-Solomon with erasures survives, from 64×64 to 1000×800 symbols, and at equal robustness it needs about a quarter of the parity. Reed-Solomon only wins where blobs read as confident wrong bits, which is why readers flag them as erasures. The header stays Reed-Solomon: it is tiny, read before any calibration, and its exact bound `2e + s <= p` keeps it simple. Symbols under 4096 data bits keep Reed-Solomon too: a rate 15/16 code free of 4-cycles needs codewords of about 2400 bits or more, and such small payloads are QR Code territory anyway.
+- **Why generated LDPC shifts:** a seeded generator with a 4-cycle check defines every lifting size in a few lines, where tables would need one entry per size, and the dual diagonal parity columns give a linear time encoder, as in IEEE 802.11n.
 - **Why 7×7 finders:** finding the symbol comes first, at the resolution limit of about 3 pixels per module, where a 7 module finder spans about 21 pixels. The 3 module center keeps the 1:1:3:1:1 runs rare in scrambled data and distinct from the 5×5 alignment patterns. Their fixed cost only matters on the smallest symbols.
 - **Why the header is black and white in every palette:** it is read before the palette is known and before any color calibration, it is the single point of failure, and photo formats store color at half resolution. A color header would save area only on the smallest color symbols.
 - **Why one layout and no micro symbols:** a single finder layout like Micro QR would shrink the smallest symbols, but short payloads are better served by QR Code, which every phone camera reads.

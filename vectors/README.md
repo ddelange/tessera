@@ -16,4 +16,4 @@ Fields of each vector:
 Conformance (SPEC 11):
 
 - Writers: for every vector with a `stream`, encoding it with `W`, `H`, `pal`, `level` and `holes` gives exactly `grid`.
-- Readers: every `grid` decodes to `decoded`, `kind` and `codec`. Damaged vectors stay within the bounds of SPEC 7.2, and the generator checks that.
+- Readers: every `grid` decodes to `decoded`, `kind` and `codec`. Damage in Reed-Solomon vectors stays within the bounds of SPEC 7.2; damaged LDPC vectors decode with layered normalized min sum (factor 0.8) on confidences ±1, and 0 for erasures, within 10 iterations (SPEC 11). The generator checks both.

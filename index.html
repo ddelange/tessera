@@ -28,7 +28,6 @@
   header h1 { margin: 0; padding-inline: 3.5rem; font-size: clamp(1.5rem, 1rem + 2vw, 2.25rem); line-height: 1.2; background: linear-gradient(to right, #2563eb, #9333ea, #db2777); -webkit-background-clip: text; background-clip: text; color: transparent; }
   header p { margin: .5rem auto 0; max-width: 42rem; color: var(--muted); }
   header a { color: var(--accent); }
-  header .draft { font-size: .875rem; color: var(--faint); }
   main { flex: 1; display: grid; gap: 1.5rem; width: 100%; max-width: 120rem; margin: 0 auto; padding: 0 1rem 1.5rem; }
   .card { min-width: 0; display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; background: var(--card); border-radius: 1rem; box-shadow: 0 10px 15px -3px rgb(0 0 0 / .1), 0 4px 6px -4px rgb(0 0 0 / .1); }
   .card > h2 { margin: 0; display: flex; align-items: center; gap: .5rem; font-size: 1.25rem; }
@@ -82,8 +81,7 @@
 <a class="corner" href="https://github.com/ddelange/tessera" aria-label="View source on GitHub"><svg viewBox="0 0 250 250" aria-hidden="true"><path d="M0 0l115 115h15l12 27 108 108V0z"/><path class="octo" d="M128 109c-15-9-9-19-9-19 3-7 2-11 2-11-1-7 3-2 3-2 4 5 2 11 2 11-3 10 5 15 9 16"/><path class="octo" d="M115 115s4 2 5 0l14-14c3-2 6-3 8-3-8-11-15-24 2-41 5-5 10-7 16-7 1-2 3-7 12-11 0 0 5 3 7 16 4 2 8 5 12 9s7 8 9 12c14 3 17 7 17 7-4 8-9 11-11 11 0 6-2 11-7 16-16 16-30 10-41 2 0 3-1 7-5 11l-12 11c-1 1 1 5 1 5z"/></svg></a>
 <header>
   <h1>Tessera 2D code writer</h1>
-  <p>An open 2D matrix code with no size limit: rectangular, black and white, grey or 8 colors, brotli compressed, with holes for logos. Read the <a href="https://github.com/ddelange/tessera/blob/main/SPEC.md">spec</a>. <strong>Your data never leaves your browser.</strong></p>
-  <p class="draft">Draft: v1 moves the data to LDPC error correction, so symbols written here will not stay readable.</p>
+  <p>An open 2D matrix code with no size limit: rectangular, black and white, grey or 8 colors, LDPC error corrected, brotli compressed, with holes for logos. Read the <a href="https://github.com/ddelange/tessera/blob/main/SPEC.md">spec</a>. <strong>Your data never leaves your browser.</strong></p>
 </header>
 <main>
   <section class="card">
@@ -295,7 +293,7 @@ async function build() {
       ["Codecs", tried.map(([c, e]) => `${T.CODECS[c]} ${fmt(e.length)}`).join(" · ") + ` → ${T.CODECS[codec]}`],
       ["Content stream", `${fmt(stream.length)} bytes`],
       ["Symbol", `${fmt(sym.W)} × ${fmt(sym.H)} modules, ${["P2", "P3", "P8"][pal]}, ${T.LEVELS[level]}${level > want ? ` (raised from ${T.LEVELS[want]})` : ""}`],
-      ["Capacity", `${fmt(sym.K)} bytes, ${((100 * stream.length) / sym.K).toFixed(1)}% used, ${fmt(sym.B)} RS block${sym.B > 1 ? "s" : ""}`],
+      ["Capacity", `${fmt(sym.K)} bytes, ${((100 * stream.length) / sym.K).toFixed(1)}% used, ${fmt(sym.B)} ${sym.ldpc ? "LDPC codeword" : "Reed-Solomon block"}${sym.B > 1 ? "s" : ""}`],
       ["Data modules", `${fmt(sym.M)}, ${((100 * sym.M) / (sym.W * sym.H)).toFixed(1)}% of the area`],
       ["Holes", f.holes.length ? f.holes.map((h) => `x ${h[0]} y ${h[1]} w ${h[2]} h ${h[3]}`).join("; ") : "none"],
       ["Image", `${fmt(width)} × ${fmt(height)} px, ${px} px per module, ${fmt(blob.size)} bytes`],

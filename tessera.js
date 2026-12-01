@@ -161,7 +161,144 @@ export function blocks(C, level) {
   });
 }
 
-export const dataCapacity = (M, pal, level) => blocks(Math.floor(totalBits(M, pal) / 8), level).reduce((k, [n, p]) => k + n - p, 0);
+// SPEC 7.2: symbols with T >= 4096 data bits use LDPC codewords of 4096 to 8192 bits, smaller ones Reed-Solomon
+export const LDPC_MIN_BITS = 4096;
+const NB = [48, 24, 12, 6]; // base matrix columns by level, code rate (nb - 3) / nb
+
+export function ldpcCodewords(T, level) {
+  const nb = NB[level];
+  const B = Math.ceil(T / 8192);
+  return Array.from({ length: B }, (_, i) => {
+    const n = Math.floor(T / B) + (i < T % B ? 1 : 0);
+    const Z = Math.ceil(n / nb);
+    const s = nb * Z - n;
+    return { nb, n, Z, s, k: (nb - 3) * Z - s };
+  });
+}
+
+export function dataCapacity(M, pal, level) {
+  const T = totalBits(M, pal);
+  if (T >= LDPC_MIN_BITS) return Math.floor(ldpcCodewords(T, level).reduce((a, cw) => a + cw.k, 0) / 8);
+  return blocks(Math.floor(T / 8), level).reduce((k, [n, p]) => k + n - p, 0);
+}
+
+// SPEC 7.3.1: shifts [a, b, d] of every information column, from xorshift32 with a 4-cycle check
+const shiftCache = new Map();
+export function ldpcShifts(nb, Z) {
+  const key = nb * 65536 + Z;
+  if (!shiftCache.has(key)) {
+    let s = (0x2545f491 + 65536 * nb + Z) >>> 0 || 1;
+    const next = () => {
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      return (s >>> 0) % Z;
+    };
+    const used = [new Set([0, 1]), new Set([0, Z - 1]), new Set([0])]; // differences of rows 0-1, 1-2, 0-2
+    const out = new Int32Array(3 * (nb - 3));
+    for (let c = 0; c < nb - 3; c++) {
+      let abd, diffs;
+      for (let tries = 0; ; tries++) {
+        abd = [next(), next(), next()];
+        diffs = [(abd[0] - abd[1] + Z) % Z, (abd[1] - abd[2] + Z) % Z, (abd[0] - abd[2] + Z) % Z];
+        if (diffs.every((v, r) => !used[r].has(v))) break;
+        if (tries === 65535) throw new Error(`no 4-cycle free shifts for nb ${nb}, Z ${Z}`); // never at the sizes of SPEC 7.2
+      }
+      diffs.forEach((v, r) => used[r].add(v));
+      out.set(abd, 3 * c);
+    }
+    shiftCache.set(key, out);
+  }
+  return shiftCache.get(key);
+}
+
+// SPEC 7.3.1: the k information bits -> the n transmitted bits, parity through the dual diagonal in linear time
+function ldpcEncode(info, { nb, Z, k }) {
+  const kb = nb - 3;
+  const sh = ldpcShifts(nb, Z);
+  const u = new Uint8Array(kb * Z); // shortened bits stay 0
+  u.set(info);
+  const L = [new Uint8Array(Z), new Uint8Array(Z), new Uint8Array(Z)];
+  for (let c = 0; c < kb; c++)
+    for (let r = 0; r < 3; r++) {
+      const [t, base, Lr] = [sh[3 * c + r], c * Z, L[r]];
+      for (let j = 0; j < Z; j++) Lr[j] ^= u[base + ((j + t) % Z)];
+    }
+  const out = new Uint8Array(k + 3 * Z);
+  out.set(info);
+  for (let j = 0; j < Z; j++) out[k + j] = L[0][j] ^ L[1][j] ^ L[2][j];
+  for (let j = 0; j < Z; j++) {
+    const next = out[k + ((j + 1) % Z)];
+    out[k + Z + j] = L[0][j] ^ next;
+    out[k + 2 * Z + j] = L[2][j] ^ next;
+  }
+  return out;
+}
+
+// Check rows of the lifted matrix: per block row, the bit index of every edge, deg edges per check
+const graphCache = new Map();
+function ldpcGraph(nb, Z) {
+  const key = nb * 65536 + Z;
+  if (!graphCache.has(key)) {
+    const kb = nb - 3;
+    const sh = ldpcShifts(nb, Z);
+    graphCache.set(key, [0, 1, 2].map((r) => {
+      const cols = Array.from({ length: kb }, (_, c) => [c, sh[3 * c + r]]);
+      cols.push([kb, r === 1 ? 0 : 1]);
+      if (r < 2) cols.push([kb + 1, 0]);
+      if (r > 0) cols.push([kb + 2, 0]);
+      const deg = cols.length;
+      const idx = new Int32Array(Z * deg);
+      for (let j = 0; j < Z; j++) cols.forEach(([c, t], e) => (idx[j * deg + e] = c * Z + ((j + t) % Z)));
+      return { deg, idx };
+    }));
+  }
+  return graphCache.get(key);
+}
+
+// Layered normalized min sum (SPEC 7.3.1, informative). llr per transmitted bit, positive for 0, 0 for an erasure.
+// Returns the k information bits, or null when the codeword does not decode.
+export function ldpcDecode(llr, { nb, Z, k }, iterations = 50) {
+  const kb = nb - 3;
+  const graph = ldpcGraph(nb, Z);
+  const L = new Float64Array(nb * Z);
+  L.set(llr.subarray(0, k));
+  L.fill(1e9, k, kb * Z); // shortened bits are known zeros
+  L.set(llr.subarray(k), kb * Z);
+  const R = graph.map(({ idx }) => new Float64Array(idx.length));
+  const valid = () =>
+    graph.every(({ deg, idx }) => {
+      for (let o = 0; o < idx.length; o += deg) {
+        let parity = 0;
+        for (let e = 0; e < deg; e++) parity ^= L[idx[o + e]] < 0;
+        if (parity) return false;
+      }
+      return true;
+    });
+  for (let it = 0; ; it++) {
+    if (valid()) return Uint8Array.from(L.subarray(0, k), (v) => (v < 0 ? 1 : 0));
+    if (it === iterations) return null;
+    graph.forEach(({ deg, idx }, r) => {
+      const Rr = R[r];
+      const q = new Float64Array(deg);
+      for (let o = 0; o < idx.length; o += deg) {
+        let [min1, min2, at, sign] = [Infinity, Infinity, -1, 1];
+        for (let e = 0; e < deg; e++) {
+          const v = (q[e] = L[idx[o + e]] - Rr[o + e]);
+          const a = Math.abs(v);
+          if (v < 0) sign = -sign;
+          if (a < min1) [min2, min1, at] = [min1, a, e];
+          else if (a < min2) min2 = a;
+        }
+        for (let e = 0; e < deg; e++) {
+          const m = 0.8 * (e === at ? min2 : min1) * (q[e] < 0 ? -sign : sign);
+          Rr[o + e] = m;
+          L[idx[o + e]] = q[e] + m;
+        }
+      }
+    });
+  }
+}
 
 // max payload bytes with codec none, as tools/capacity.py
 export function payloadCapacity(K) {
@@ -204,24 +341,37 @@ export function encode({ stream, W, H, pal, level, holes = [] }) {
   const size = PALETTE_SIZES[pal];
   const dark = size - 1;
   const T = totalBits(M, pal);
-  const C = Math.floor(T / 8);
-  const bl = blocks(C, level);
-  const K = bl.reduce((k, [n, p]) => k + n - p, 0);
+  const K = dataCapacity(M, pal, level);
   if (K < 7) throw new Error("symbol has no room for a content stream");
   if (stream.length > K) throw new Error(`content stream of ${stream.length} bytes does not fit capacity ${K}`);
 
   const padded = new Uint8Array(K);
   padded.set(stream);
-  let off = 0;
-  const codewords = bl.map(([n, p]) => {
-    const cw = new Uint8Array(n);
-    cw.set(padded.subarray(off, (off += n - p)));
-    cw.set(rsParity(cw.subarray(0, n - p), p), n - p);
-    return cw;
-  });
-  const sb = scramblerBytes(Math.ceil(T / 8));
+  const sb = scramblerBytes(Math.ceil(T / 8)); // SPEC 7.5: the interleaved bits are XORed in below
   let r = 0;
-  for (let j = 0; j < (bl[0]?.[0] ?? 0); j++) for (let i = 0; i < bl.length; i++) if (j < bl[i][0]) sb[r++] ^= codewords[i][j];
+  if (T >= LDPC_MIN_BITS) {
+    const cws = ldpcCodewords(T, level);
+    const info = new Uint8Array(cws.reduce((a, cw) => a + cw.k, 0));
+    for (let i = 0; i < 8 * K; i++) info[i] = (padded[i >> 3] >> (7 - (i & 7))) & 1;
+    let off = 0;
+    const coded = cws.map((cw) => ldpcEncode(info.subarray(off, (off += cw.k)), cw));
+    for (let j = 0; j < cws[0].n; j++)
+      for (let i = 0; i < cws.length; i++)
+        if (j < cws[i].n) {
+          if (coded[i][j]) sb[r >> 3] ^= 0x80 >> (r & 7);
+          r++;
+        }
+  } else {
+    const bl = blocks(Math.floor(T / 8), level);
+    let off = 0;
+    const codewords = bl.map(([n, p]) => {
+      const cw = new Uint8Array(n);
+      cw.set(padded.subarray(off, (off += n - p)));
+      cw.set(rsParity(cw.subarray(0, n - p), p), n - p);
+      return cw;
+    });
+    for (let j = 0; j < (bl[0]?.[0] ?? 0); j++) for (let i = 0; i < bl.length; i++) if (j < bl[i][0]) sb[r++] ^= codewords[i][j];
+  }
   const bit = (k) => (sb[k >> 3] >> (7 - (k & 7))) & 1;
 
   const grid = new Uint8Array(W * H);
@@ -265,7 +415,9 @@ export function encode({ stream, W, H, pal, level, holes = [] }) {
         }
         set(cx + dx, cy + dy, v);
       }
-  return { W, H, pal, level, grid, kind: L.kind, N, M, C, K, B: bl.length };
+  const ldpc = T >= LDPC_MIN_BITS;
+  const B = ldpc ? ldpcCodewords(T, level).length : blocks(Math.floor(T / 8), level).length;
+  return { W, H, pal, level, grid, kind: L.kind, N, M, T, C: Math.floor(T / 8), K, B, ldpc };
 }
 
 async function pipe(bytes, stream) {
@@ -295,8 +447,8 @@ async function decompress(bytes, codec) {
   return codec ? pipe(bytes, new DecompressionStream(CODECS[codec])) : bytes;
 }
 
-// Decode a clean symbol grid (W*H palette symbols). Throws on any damage: error correction comes with the reader.
-export async function decodeGrid(grid, W, H) {
+// Decode a symbol grid (W*H palette symbols). LDPC data is corrected; a damaged header or Reed-Solomon data still throws.
+export async function decodeGrid(grid, W, H, iterations = 50) {
   const sc = scramblerBytes(headerLength(true, 3));
   const band = (n) => Uint8Array.from({ length: n }, (_, i) => {
     let v = 0;
@@ -318,30 +470,50 @@ export async function decodeGrid(grid, W, H) {
   const L = layout(W, H, holes, pal);
   const order = dataOrder(L);
   const T = totalBits(L.M, pal);
-  const sb = new Uint8Array(Math.ceil(T / 8));
-  const put = (k, v) => (sb[k >> 3] |= v << (7 - (k & 7)));
-  for (let m = 0; m < L.M; m++) {
+  const bits = new Uint8Array(T);
+  const erased = new Uint8Array(T); // symbols outside the palette and invalid P3 pairs (SPEC 5)
+  for (let m = 0; m < L.M && pal !== 1; m++) {
     const v = grid[order[m]];
-    if (pal === 0) put(m, v);
-    if (pal === 2) [2, 1, 0].forEach((s, b) => put(3 * m + b, (v >> s) & 1));
+    if (pal === 0) v > 1 ? (erased[m] = 1) : (bits[m] = v);
+    if (pal === 2) [2, 1, 0].forEach((s, b) => (v > 7 ? (erased[3 * m + b] = 1) : (bits[3 * m + b] = (v >> s) & 1)));
   }
   if (pal === 1)
     for (let q = 0; 2 * q + 1 < L.M; q++) {
       const v = GRAY3.findIndex(([a, b]) => a === grid[order[2 * q]] && b === grid[order[2 * q + 1]]);
-      if (v < 0) throw new Error("P3 erasure");
-      [4, 2, 1].forEach((s, b) => put(3 * q + b, v & s ? 1 : 0));
+      [4, 2, 1].forEach((s, b) => (v < 0 ? (erased[3 * q + b] = 1) : (bits[3 * q + b] = v & s ? 1 : 0)));
     }
-  scramblerBytes(sb.length).forEach((s, i) => (sb[i] ^= s));
+  const scr = scramblerBytes(Math.ceil(T / 8));
+  for (let t = 0; t < T; t++) bits[t] ^= (scr[t >> 3] >> (7 - (t & 7))) & 1;
 
-  const bl = blocks(Math.floor(T / 8), level);
-  const codewords = bl.map(([n]) => new Uint8Array(n));
-  let r = 0;
-  for (let j = 0; j < (bl[0]?.[0] ?? 0); j++) for (let i = 0; i < bl.length; i++) if (j < bl[i][0]) codewords[i][j] = sb[r++];
-  const stream = [];
-  codewords.forEach((cw, i) => {
-    if (!rsValid(cw, bl[i][1])) throw new Error(`block ${i} has errors`);
-    stream.push(...cw.subarray(0, bl[i][0] - bl[i][1]));
-  });
+  let stream;
+  if (T >= LDPC_MIN_BITS) {
+    const cws = ldpcCodewords(T, level);
+    const llrs = cws.map((cw) => new Float64Array(cw.n));
+    let r = 0;
+    for (let j = 0; j < cws[0].n; j++)
+      for (let i = 0; i < cws.length; i++) if (j < cws[i].n) (llrs[i][j] = erased[r] ? 0 : bits[r] ? -1 : 1), r++;
+    const K = Math.floor(cws.reduce((a, cw) => a + cw.k, 0) / 8);
+    stream = new Uint8Array(K);
+    let at = 0;
+    cws.forEach((cw, i) => {
+      const info = ldpcDecode(llrs[i], cw, iterations);
+      if (!info) throw new Error(`LDPC codeword ${i} of ${cws.length} does not decode`);
+      for (let b = 0; b < cw.k && at < 8 * K; b++, at++) stream[at >> 3] |= info[b] << (7 - (at & 7));
+    });
+  } else {
+    if (erased.includes(1)) throw new Error("erasures in Reed-Solomon data need the reader's decoder");
+    const sb = new Uint8Array(Math.ceil(T / 8));
+    bits.forEach((v, t) => (sb[t >> 3] |= v << (7 - (t & 7))));
+    const bl = blocks(Math.floor(T / 8), level);
+    const codewords = bl.map(([n]) => new Uint8Array(n));
+    let r = 0;
+    for (let j = 0; j < (bl[0]?.[0] ?? 0); j++) for (let i = 0; i < bl.length; i++) if (j < bl[i][0]) codewords[i][j] = sb[r++];
+    stream = [];
+    codewords.forEach((cw, i) => {
+      if (!rsValid(cw, bl[i][1])) throw new Error(`block ${i} has errors`);
+      stream.push(...cw.subarray(0, bl[i][0] - bl[i][1]));
+    });
+  }
 
   let pos = 1;
   const readLeb = () => {
@@ -371,7 +543,7 @@ export async function selfTest() {
   check(crc32(new TextEncoder().encode("123456789")) === 0xcbf43926, "crc32 check value");
   // numbers from tools/capacity.py
   check(layout(25, 25).M === 264 && layout(29, 29, [], 2).M === 408, "minimum symbols");
-  for (const [W, H, pal, level, want] of [[25, 25, 0, 2, 17], [29, 29, 2, 2, 107], [177, 177, 1, 3, 2805], [800, 600, 0, 2, 43692], [8000, 6000, 2, 3, 8744318]])
+  for (const [W, H, pal, level, want] of [[25, 25, 0, 2, 17], [29, 29, 2, 2, 107], [177, 177, 1, 3, 2812], [800, 600, 0, 2, 43796], [8000, 6000, 2, 3, 8774328]])
     check(payloadCapacity(dataCapacity(layout(W, H, [], pal).M, pal, level)) === want, `capacity ${W}x${H}`);
   const text = new TextEncoder().encode("https://example.com/ ".repeat(40));
   let n = 0;
@@ -392,7 +564,15 @@ export async function selfTest() {
     check(hex(out.decoded) === hex(url) && hex(out.holes.flat()) === hex(holes.flat()), `round trip ${W}x${length}`);
     n++;
   }
-  console.log(`selfTest: ${n} round trips done`);
+  for (const [level, nb] of [[0, 48], [1, 24], [2, 12], [3, 6]])
+    for (let Z = Math.ceil(4096 / nb); Z <= Math.ceil(8192 / nb); Z++) ldpcShifts(nb, Z); // throws when a column needs more than 65536 draws
+  // LDPC repairs damage: every 100th data module of a P2 E25 symbol inverted (1% module errors)
+  const stream = contentStream({ codec: 0, kind: 1, encoded: text, decoded: text });
+  const sym = encode({ stream, W: 160, H: 120, pal: 0, level: 2 });
+  let flipped = 0;
+  sym.kind.forEach((k, i) => k === 0 && flipped++ % 100 === 0 && (sym.grid[i] ^= 1));
+  check(hex((await decodeGrid(sym.grid, sym.W, sym.H)).decoded) === hex(text), "LDPC repairs 1% module errors");
+  console.log(`selfTest: ${n + 1} round trips done, ${flipped / 100 | 0} flipped modules repaired`);
 }
 
 if (typeof process !== "undefined" && import.meta.url === `file://${process.argv[1]}`) await selfTest();

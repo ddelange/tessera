@@ -94,9 +94,33 @@ def varint_len(v):
     return max(1, -(-v.bit_length() // 7))
 
 
+LDPC_MIN_BITS = 4096
+NB = {"E6": 48, "E12": 24, "E25": 12, "E50": 6}  # LDPC base columns, code rate (nb - 3) / nb
+
+
+def ldpc_codewords(T, level):
+    """SPEC 7.2: (n, Z, s, k) per LDPC codeword."""
+    nb, B = NB[level], -(-T // 8192)
+    out = []
+    for i in range(B):
+        n = T // B + (i < T % B)
+        Z = -(-n // nb)
+        s = nb * Z - n
+        out.append((n, Z, s, (nb - 3) * Z - s))
+    return out
+
+
+def data_capacity(modules, palette, level):
+    """SPEC 7.2: data capacity K in bytes, LDPC from 4096 data bits, Reed-Solomon below."""
+    T = BITS[palette](modules)
+    if T >= LDPC_MIN_BITS:
+        return sum(k for *_, k in ldpc_codewords(T, level)) // 8
+    return sum(n - p for n, p in blocks(T // 8, level))
+
+
 def payload_capacity(modules, palette, level):
     """Max payload bytes with codec none: K minus content byte, two LEB128 lengths and CRC-32."""
-    k = sum(n - p for n, p in blocks(BITS[palette](modules) // 8, level))
+    k = data_capacity(modules, palette, level)
     cap = k - 5
     while cap > 0 and cap + 2 * varint_len(cap) > k - 5:
         cap -= 1
@@ -104,7 +128,7 @@ def payload_capacity(modules, palette, level):
 
 
 def iid_tolerance(c, level, fail=0.01):
-    """Highest iid byte error rate at which the whole symbol fails with probability <= fail."""
+    """Reed-Solomon only: highest iid byte error rate at which the whole symbol fails with probability <= fail."""
     sizes = {}
     for n, p in blocks(c, level):
         sizes[(n, p // 2)] = sizes.get((n, p // 2), 0) + 1
@@ -131,7 +155,7 @@ def main():
     a = p.parse_args()
     sizes = [(25, 25), (29, 29), (64, 64), (177, 177), (256, 192), (800, 600), (1600, 1200), (3200, 2400), (8000, 6000)] if a.table else [tuple(a.dims)]
     cols = [(pal, lvl) for pal in BITS for lvl in ("E6", "E25", "E50")]
-    print("W x H".ljust(12) + "P2 data".rjust(8) + "".join(f"{pal}-{lvl}".rjust(11) for pal, lvl in cols) + "  E25 iid byte / P2 module errors")
+    print("W x H".ljust(12) + "P2 data".rjust(8) + "".join(f"{pal}-{lvl}".rjust(11) for pal, lvl in cols))
     for W, H in sizes:
         m = {}
         for pal in BITS:
@@ -139,11 +163,9 @@ def main():
                 m[pal] = free_modules(W, H, a.hole, pal)
             except ValueError:  # P3 and P8 need room for the palette blocks
                 pass
-        eps = iid_tolerance(m["P2"] // 8, "E25")
         print(
             f"{W}x{H}".ljust(12) + f"{m['P2'] / (W * H):.1%}".rjust(8)
             + "".join(str(payload_capacity(m[pal], pal, lvl) if pal in m else "-").rjust(11) for pal, lvl in cols)
-            + f"  {eps:.2%} / {1 - (1 - eps) ** (1 / 8):.2%}"
         )
 
 
