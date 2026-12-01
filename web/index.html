@@ -30,6 +30,8 @@
   td:first-child { color: var(--muted); width: 9em; }
   button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--accent); color: #fff; cursor: pointer; }
   button.plain { background: none; color: var(--text); padding: 2px 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+  .chips button { padding: 1px 7px; font-size: 12px; }
   .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
 </style>
 </head>
@@ -44,10 +46,10 @@
     <fieldset><legend>Symbol</legend>
       <label>Palette <select id="pal"><option value="0">P2 two levels</option><option value="1">P3 three levels</option><option value="2">P8 eight colors</option></select></label>
       <label id="inkrow">Ink color <input type="color" id="ink" value="#000000"></label>
-      <label>Error correction <select id="level"><option value="0">E12, 1/8 parity</option><option value="1" selected>E25, 1/4 parity</option><option value="2">E38, 3/8 parity</option><option value="3">E50, 1/2 parity</option></select></label>
+      <label>Error correction <select id="level"><option value="0">E6, 1/16 parity</option><option value="1">E12, 1/8 parity</option><option value="2" selected>E25, 1/4 parity</option><option value="3">E50, 1/2 parity</option></select></label>
       <label class="check"><input type="checkbox" id="boost" checked> raise the level while it fits the same size</label>
-      <label>Aspect ratio W:H <input type="text" id="aspect" value="4:3" list="aspects"></label>
-      <datalist id="aspects"><option value="1:1"><option value="4:3"><option value="3:4"><option value="16:9"><option value="9:16"><option value="2:1"><option value="4:1"><option value="1:4"></datalist>
+      <label>Aspect ratio <input type="text" id="aspect" value="4:3" placeholder="W:H or 1.85"></label>
+      <div class="chips"></div>
     </fieldset>
 
     <fieldset><legend><label class="check"><input type="checkbox" id="hole"> Hole for a logo</label></legend>
@@ -106,10 +108,12 @@ function payload() {
   return { kind: 0, decoded: file.bytes, label: "binary" };
 }
 
+// "4:3", "4/3", "4x3" or a decimal like "1.85"
 function parseAspect(s) {
-  const [a, b] = s.split(":").map(Number);
-  if (!(a > 0 && b > 0)) throw new Error("aspect ratio must look like 4:3");
-  return a / b;
+  const m = s.trim().match(/^(\d*\.?\d+)\s*(?:[:/x×]\s*(\d*\.?\d+))?$/i);
+  const r = m ? Number(m[1]) / Number(m[2] ?? 1) : NaN;
+  if (!(r >= 0.01 && r <= 100)) throw new Error("aspect ratio must look like 4:3, 4/3 or 1.85, between 1:100 and 100:1");
+  return r;
 }
 
 function holeSpec() {
@@ -142,7 +146,7 @@ function fit(length, pal, level, aspect, hole) {
     }
   };
   const min = T.headerLength(hole ? 1 : 0) + 21;
-  const bitsPerModule = [1, 1.5, 3][pal] * (1 - (level + 1) / 8);
+  const bitsPerModule = [1, 1.5, 3][pal] * (1 - 2 ** level / 16);
   const limit = Math.min(2 ** 26, Math.max(8 * min, 2 * Math.ceil(Math.sqrt((length * 8) / bitsPerModule / aspect))));
   let lo = Math.max(min, Math.ceil(min / aspect)) - 1;
   let hi = lo + 1;
@@ -257,6 +261,14 @@ const schedule = () => {
 };
 document.querySelectorAll("input:not([type=file]), select, textarea").forEach((el) => el.addEventListener("input", schedule));
 
+document.querySelector(".chips").replaceChildren(...["1:1", "4:3", "3:4", "3:2", "16:9", "9:16", "2:1", "4:1", "1:4"].map((r) => {
+  const b = Object.assign(document.createElement("button"), { className: "plain", textContent: r });
+  b.addEventListener("click", () => {
+    $("aspect").value = r;
+    schedule();
+  });
+  return b;
+}));
 $("file").addEventListener("change", async () => {
   const f = $("file").files[0];
   file = f ? { bytes: new Uint8Array(await f.arrayBuffer()), type: f.type } : null;

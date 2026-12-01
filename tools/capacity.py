@@ -14,7 +14,7 @@ from math import comb
 
 S = 32  # alignment grid spacing
 BITS = {"P2": lambda m: m, "P3": lambda m: m // 2 * 3, "P8": lambda m: 3 * m}
-LEVELS = ["E12", "E25", "E38", "E50"]  # parity fraction (code + 1) / 8
+LEVELS = ["E6", "E12", "E25", "E50"]  # parity fraction 2**code / 16
 
 
 def header_bytes(holes):
@@ -74,7 +74,12 @@ def overlap(a, b):
 def blocks(c, level):
     """(n, p) per RS block."""
     b = -(-c // 255)
-    return [(n, -(-n * (LEVELS.index(level) + 1) // 8)) for n in (c // b + (i < c % b) for i in range(b))]
+    return [(n, parity(n, level)) for n in (c // b + (i < c % b) for i in range(b))]
+
+
+def parity(n, level):
+    """Parity bytes for a block of n bytes; works on numpy arrays too."""
+    return -(-n * 2 ** LEVELS.index(level) // 16)
 
 
 def varint_len(v):
@@ -117,7 +122,7 @@ def main():
     p.add_argument("--table", action="store_true")
     a = p.parse_args()
     sizes = [(64, 64), (177, 177), (256, 192), (800, 600), (1600, 1200), (3200, 2400)] if a.table else [tuple(a.dims)]
-    cols = [(pal, lvl) for pal in BITS for lvl in ("E12", "E25", "E50")]
+    cols = [(pal, lvl) for pal in BITS for lvl in ("E6", "E25", "E50")]
     print("W x H".ljust(12) + "data".rjust(7) + "".join(f"{pal}-{lvl}".rjust(11) for pal, lvl in cols) + "  E25 iid byte / P2 module errors")
     for W, H in sizes:
         m = free_modules(W, H, a.hole)

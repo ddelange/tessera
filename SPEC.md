@@ -12,7 +12,7 @@ Goals:
 
 - Rectangular symbols from 41×41 modules up to 2^32 − 1 modules per side and fewer than 2^53 modules in total.
 - Three palettes: 2 levels (1 bit per module), 3 levels (1.5 bits), 8 colors (3 bits).
-- Error correction from 12.5% to 50% parity, never more than 2× the raw area.
+- Error correction from 6.25% to 50% parity, never more than 2× the raw area.
 - Built in payload compression.
 - Declared holes for logos or text, which cost no error correction.
 - A spec small enough to implement from scratch in any language with a deflate and a brotli library.
@@ -201,7 +201,7 @@ Part A, 10 bytes:
 | 0 | 7..0 | version, `0x01` for this spec |
 | 1 | 7..6 | ECC family: `00` Reed-Solomon, others reserved |
 | 1 | 5..4 | palette: `00` P2, `01` P3, `10` P8, `11` reserved |
-| 1 | 3..2 | ECC level: `00` E12, `01` E25, `10` E38, `11` E50 |
+| 1 | 3..2 | ECC level: `00` E6, `01` E12, `10` E25, `11` E50 |
 | 1 | 1..0 | hole count `nh`, 0..3 |
 | 2..5 | | W, u32 |
 | 6..9 | | H, u32 |
@@ -255,7 +255,7 @@ T   = 3 * M      for P8
 C   = T / 8                                total codeword bytes
 B   = ceil(C / 255)                        number of RS blocks
 n_i = C/B + (1 if i < C mod B else 0)      length of block i, i = 0..B-1
-p_i = ceil(n_i * (level + 1) / 8)          parity bytes of block i, level code 0..3
+p_i = ceil(n_i * 2^level / 16)            parity bytes of block i, level code 0..3
 k_i = n_i - p_i                            data bytes of block i
 K   = sum of k_i                           data capacity
 ```
@@ -268,9 +268,9 @@ A symbol fails when any block fails, so large symbols tolerate less random damag
 
 | level | parity | max per block, errors | max per block, erasures | iid byte errors at 1% symbol failure, 1 block / 100 / 11000 blocks |
 |---|---|---|---|---|
+| E6 | 1/16 | 3.125% | 6.25% | 1.4% / 0.7% / 0.4% |
 | E12 | 1/8 | 6.25% | 12.5% | 3.5% / 2.3% / 1.6% |
 | E25 | 1/4 | 12.5% | 25% | 8.5% / 6.4% / 5.1% |
-| E38 | 3/8 | 18.75% | 37.5% | 13.8% / 11.1% / 9.3% |
 | E50 | 1/2 | 25% | 50% | 19.4% / 16.2% / 14.0% |
 
 `tools/capacity.py` computes the random error tolerance for any symbol.
@@ -340,7 +340,7 @@ If band A and band B decode to different valid headers, a reader MAY try both; t
 - Writers SHOULD raise the ECC level when the content stream still fits the same `W × H`.
 - Creator tools SHOULD take holes as fractions of the symbol size, so they scale with it.
 - A symbol for photos SHOULD match the sensor aspect ratio (4:3); screens and projectors suit 16:9.
-- E25 is a sensible default. E12 suits screens and clean print, E38 and E50 suit rough surfaces and outdoor use.
+- E25 is a sensible default. E6 suits screen captures, scans and lossless images, E12 clean print, E50 rough surfaces and outdoor use.
 - Holes cost only their area and 32 header bytes each, no parity.
 - Symbols for machines at 1 pixel per module need a lossless image format: PNG allows 2^31 − 1 pixels per side, JPEG and lossy WebP destroy single pixel modules.
 - Screens and projectors SHOULD show the symbol at an integer number of device pixels per module, without resampling.
@@ -378,14 +378,14 @@ Test vectors live in `vectors/` (to be written with the reference implementation
 
 Payload bytes with codec none, by symbol size, from `tools/capacity.py --table`:
 
-| W × H | data | P2 E12 | P2 E25 | P2 E50 | P3 E25 | P8 E12 | P8 E25 | P8 E50 | E25 iid byte / P2 module errors |
+| W × H | data | P2 E6 | P2 E25 | P2 E50 | P3 E25 | P8 E6 | P8 E25 | P8 E50 | E25 iid byte / P2 module errors |
 |---|---|---|---|---|---|---|---|---|---|
-| 64 × 64 | 82.3% | 358 | 306 | 201 | 464 | 1095 | 936 | 621 | 7.55% / 0.98% |
-| 177 × 177 | 95.4% | 3246 | 2781 | 1851 | 4185 | 9788 | 8380 | 5579 | 6.98% / 0.90% |
-| 256 × 192 | 95.7% | 5125 | 4383 | 2919 | 6603 | 15386 | 13216 | 8806 | 6.88% / 0.89% |
-| 800 × 600 | 97.3% | 51048 | 43720 | 29072 | 65554 | 153167 | 131183 | 87238 | 6.12% / 0.79% |
-| 1600 × 1200 | 97.4% | 204488 | 175112 | 116575 | 262737 | 613550 | 525486 | 349493 | 5.71% / 0.73% |
-| 3200 × 2400 | 97.5% | 818460 | 700988 | 466206 | 1051520 | 2455434 | 2103050 | 1398513 | 5.33% / 0.68% |
+| 64 × 64 | 82.3% | 384 | 306 | 201 | 464 | 1175 | 936 | 621 | 7.55% / 0.98% |
+| 177 × 177 | 95.4% | 3486 | 2781 | 1851 | 4185 | 10492 | 8380 | 5579 | 6.98% / 0.90% |
+| 256 × 192 | 95.7% | 5485 | 4383 | 2919 | 6603 | 16504 | 13216 | 8806 | 6.88% / 0.89% |
+| 800 × 600 | 97.3% | 54712 | 43720 | 29072 | 65554 | 164159 | 131183 | 87238 | 6.12% / 0.79% |
+| 1600 × 1200 | 97.4% | 219176 | 175112 | 116575 | 262737 | 657582 | 525486 | 349493 | 5.71% / 0.73% |
+| 3200 × 2400 | 97.5% | 877196 | 700988 | 466206 | 1051520 | 2631626 | 2103050 | 1398513 | 5.33% / 0.68% |
 
 QR version 40 (177 × 177) holds 2953 bytes at L and 2331 at M.
 At equal parity the Tessera layout holds within about 1% of QR: the gains come from color, compression and size, not from the layout.
@@ -433,6 +433,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 - **Why block cyclic interleaving and 4×2 cells:** compact bytes limit how many bytes a blob of damage touches, and block cyclic spreads them evenly over the blocks.
 - **Why orthogonal header bands with timing:** a single straight defect must not kill both copies, and the header is read before the geometry is known.
 - **Why 32 bit dimensions:** line scan cameras read rolls of any length, and machines exchange lossless images at 1 pixel per module. The 8 extra header bytes per copy cost nothing in practice.
+- **Why no zero parity level:** a lossless channel can carry the file itself, and every optical channel has isolated defects. E6 repairs them for 1/16 of the area.
 - **Why no base64:** the symbol carries bytes natively; base64 adds 33%.
 - **Why brotli and not zstd:** see Appendix B. zstd also needs a frame header of about 9 bytes.
 - **Why deflate-raw at all:** browsers (`CompressionStream`), Python, Java, Swift (zlib) and Go encode and decode it natively, so a browser writer without a brotli encoder still compresses. Browsers decode brotli natively only in Safari and Firefox, so web readers bundle a brotli decoder with its 122 KB dictionary.

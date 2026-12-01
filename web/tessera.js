@@ -2,7 +2,7 @@
 // Self test: node web/tessera.js
 
 export const PALETTE_SIZES = [2, 3, 8]; // palette code -> number of symbols
-export const LEVELS = ["E12", "E25", "E38", "E50"];
+export const LEVELS = ["E6", "E12", "E25", "E50"]; // parity 2^code / 16
 export const CODECS = ["none", "deflate-raw", "brotli"];
 export const KINDS = ["binary", "text", "typed"];
 const S = 32;
@@ -152,7 +152,7 @@ export function blocks(C, level) {
   const B = Math.ceil(C / 255);
   return Array.from({ length: B }, (_, i) => {
     const n = Math.floor(C / B) + (i < C % B ? 1 : 0);
-    return [n, Math.floor((n * (level + 1) + 7) / 8)];
+    return [n, Math.floor((n * 2 ** level + 15) / 16)];
   });
 }
 
@@ -338,7 +338,7 @@ export async function selfTest() {
   check(crc32(new TextEncoder().encode("123456789")) === 0xcbf43926, "crc32 check value");
   // numbers from tools/capacity.py
   check(layout(41, 41).M === 1032, "41x41 data modules");
-  for (const [W, H, pal, level, want] of [[64, 64, 2, 0, 1095], [177, 177, 1, 3, 2785], [800, 600, 0, 1, 43720], [1600, 1200, 2, 3, 349493]])
+  for (const [W, H, pal, level, want] of [[64, 64, 2, 1, 1095], [177, 177, 1, 3, 2785], [800, 600, 0, 2, 43720], [1600, 1200, 2, 3, 349493]])
     check(payloadCapacity(dataCapacity(layout(W, H).M, pal, level)) === want, `capacity ${W}x${H}`);
   const text = new TextEncoder().encode("https://example.com/ ".repeat(40));
   let n = 0;

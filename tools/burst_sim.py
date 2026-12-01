@@ -18,7 +18,7 @@ import numpy as np
 import capacity
 
 BITS = {"P2": 1, "P8": 3}
-LEVEL = 1  # E25
+LEVEL = "E25"
 
 
 def module_order(W, H):
@@ -72,17 +72,17 @@ def run(W, H, pal, rng):
     idx[ys, xs] = np.arange(len(xs))
     bits = BITS[pal]
     C = len(xs) * bits // 8
-    n = np.array([n for n, _ in capacity.blocks(C, capacity.LEVELS[LEVEL])])
+    n = np.array([n for n, _ in capacity.blocks(C, LEVEL)])
     schemes = {"cyclic": cyclic(n), "random": rng.permutation(np.repeat(np.arange(len(n)), n))}
     if pal == "P2":  # one byte per cell
         a = best_lattice_a(len(n))
         schemes[f"lattice a={a}"] = (xs[::8][:C] // 4 + a * (ys[::8][:C] // 2)) % len(n)
-    print(f"{W}x{H} {pal} C={C} B={len(n)} t/n={min(((-(-k * (LEVEL + 1) // 8)) // 2) / k for k in n):.4f}")
+    print(f"{W}x{H} {pal} C={C} B={len(n)} t/n={min(capacity.parity(k, LEVEL) // 2 / k for k in n):.4f}")
     for name, scheme in schemes.items():
         sizes = np.bincount(scheme, minlength=len(n))
         if sizes.max() > 255:
             print(f"  {name}: block sizes {sizes.min()}..{sizes.max()}, over 255, not a valid RS layout")
-        t = (-(-sizes * (LEVEL + 1) // 8)) // 2
+        t = capacity.parity(sizes, LEVEL) // 2
         line = f"  {name:14s}"
         for label, mask in masks(W, H).items():
             mods = idx[mask & (idx >= 0)]
