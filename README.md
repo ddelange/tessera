@@ -7,6 +7,7 @@ Working name. Status: draft spec, no implementation yet.
 - [SPEC.md](SPEC.md): the draft specification.
 - [tools/capacity.py](tools/capacity.py): layout, capacity and random error tolerance from the spec, as code.
 - [tools/compression_bench.py](tools/compression_bench.py): codec comparison on barcode sized payloads.
+- [tools/burst_sim.py](tools/burst_sim.py): interleaver comparison under 2D burst damage.
 
 ## Reader story
 

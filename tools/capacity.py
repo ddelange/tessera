@@ -33,6 +33,11 @@ def fixed_rects(W, H, n):
 
 def free_modules(W, H, holes=()):
     """Count data modules: everything not finder, band, alignment pattern or hole."""
+    return reserved_grid(W, H, holes).count(0)
+
+
+def reserved_grid(W, H, holes=()):
+    """Row major W*H bytearray, 1 where a module is not data."""
     n = header_bytes(holes)
     if W < n + 21 or H < n + 21:
         raise ValueError(f"symbol too small: need W, H >= {n + 21}")
@@ -53,7 +58,7 @@ def free_modules(W, H, holes=()):
             if not any(overlap(r, f) for f in fixed + hole_rects):
                 for y in range(r[1], r[3] + 1):
                     grid[y * W + r[0] : y * W + r[2] + 1] = b"\1" * 5
-    return grid.count(0)
+    return grid
 
 
 def centers(length):
