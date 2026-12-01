@@ -10,7 +10,7 @@ The symbol size has no practical limit: the capturing camera sensor is the limit
 
 Goals:
 
-- Rectangular symbols from 41×41 modules up to 2^32 − 1 modules per side and fewer than 2^53 modules in total.
+- Rectangular symbols from 25×25 modules (29×29 in P3 and P8) up to 2^32 − 1 modules per side and fewer than 2^53 modules in total.
 - Three palettes: 2 levels (1 bit per module), 3 levels (1.5 bits), 8 colors (3 bits).
 - Error correction from 6.25% to 50% parity, never more than 2× the raw area.
 - Built in payload compression.
@@ -52,19 +52,19 @@ x: 0     8           8+N  +4                   W-9 W-8   W-1
    +-----+------------------------------------------------+
 
 F    finder pattern with separator (8×8)
-pal  palette block of 2×2 swatches
+pal  palette block of 2×2 swatches, P3 and P8 only
 t    timing track
 c    corner alignment pattern at (W-7, H-7)
 a    alignment pattern (5×5), on a grid of about 32 modules
-N    header length in bytes, 20 + 32 per hole
+N    header length in bytes: 8, more with holes or 32 bit dimensions (section 6)
 ```
 
 ## 4. Geometry
 
 ### 4.1 Quiet zone
 
-The symbol MUST be surrounded by a quiet zone at least 2 modules wide, in palette symbol 0.
-Writers SHOULD use 4 modules.
+The symbol MUST be surrounded by a quiet zone at least 1 module wide, in palette symbol 0.
+Writers SHOULD use 4 modules for print and camera capture, where the surroundings are unknown.
 An inverted P2 symbol (section 5.1) inverts the quiet zone too.
 
 ### 4.2 Finder patterns
@@ -83,22 +83,25 @@ Each corner reserves 8×8 modules, the finder plus a light separator on its two 
 
 The two header copies are orthogonal, so no straight line defect (a dead print nozzle, a crease, a rolling shutter band) can destroy both, and they sit at opposite top corners.
 
-Band A, horizontal, reserves `[8, N+11] × [0, 8]`:
+The band length `G` is `N` for P2, and `N + 4` for P3 and P8, which add a palette block.
+P2 needs none: the finders and timing tracks already show both levels.
+
+Band A, horizontal, reserves `[8, G+7] × [0, 8]`:
 
 - Column `8 + i` (`i < N`), rows 0 to 7, holds header byte `i`, MSB at row 0.
-- Columns `8+N` to `8+N+3`, rows 0 to 7, hold the palette block: swatch `k` (`k = 0..7`) is the 2×2 square at column `8 + N + 2*(k mod 2)`, row `2*(k/2)`.
+- P3 and P8: columns `8+N` to `8+N+3`, rows 0 to 7, hold the palette block: swatch `k` (`k = 0..7`) is the 2×2 square at column `8 + N + 2*(k mod 2)`, row `2*(k/2)`.
 - Row 8 is the timing track: module `(x, 8)` is dark when `x` is even.
 
-Band B, vertical, reserves `[W-9, W-1] × [8, N+11]`:
+Band B, vertical, reserves `[W-9, W-1] × [8, G+7]`:
 
 - Row `8 + i` (`i < N`), columns `W-8` to `W-1`, holds header byte `i`, MSB at column `W-8`.
-- Rows `8+N` to `8+N+3`, columns `W-8` to `W-1`, hold the palette block: swatch `k` is the 2×2 square at row `8 + N + 2*(k mod 2)`, column `W - 8 + 2*(k/2)`.
+- P3 and P8: rows `8+N` to `8+N+3`, columns `W-8` to `W-1`, hold the palette block: swatch `k` is the 2×2 square at row `8 + N + 2*(k mod 2)`, column `W - 8 + 2*(k/2)`.
 - Column `W-9` is the timing track: module `(W-9, y)` is dark when `y` is even.
 
 Header bits use palette symbol 0 for 0 and the darkest symbol for 1.
 Swatch `k` shows palette symbol `k mod size`, where size is 2, 3 or 8.
 
-The symbol MUST satisfy `W >= N + 21` and `H >= N + 21`.
+The symbol MUST satisfy `W >= G + 17` and `H >= G + 17`: without holes, at least 25×25 in P2 and 29×29 in P3 and P8.
 
 ### 4.4 Alignment patterns
 
@@ -193,27 +196,35 @@ P8 needs near white illumination.
 ## 6. Format header
 
 The header carries everything a reader needs to locate the data modules.
+Symbols up to 4095 modules per side without holes need only part A.
 
-Part A, 10 bytes:
+Part A, 4 bytes:
 
 | byte | bits | field |
 |---|---|---|
-| 0 | 7..0 | version, `0x01` for this spec |
-| 1 | 7..6 | ECC family: `00` Reed-Solomon, others reserved |
-| 1 | 5..4 | palette: `00` P2, `01` P3, `10` P8, `11` reserved |
-| 1 | 3..2 | ECC level: `00` E6, `01` E12, `10` E25, `11` E50 |
-| 1 | 1..0 | hole count `nh`, 0..3 |
-| 2..5 | | W, u32 |
-| 6..9 | | H, u32 |
+| 0 | 7..6 | version: `01` for this spec, `00` reserved, `10` and `11` for future revisions, which may redefine everything after these 2 bits |
+| 0 | 5..4 | palette: `00` P2, `01` P3, `10` P8, `11` reserved |
+| 0 | 3..2 | ECC level: `00` E6, `01` E12, `10` E25, `11` E50 |
+| 0 | 1..0 | hole count `nh`, 0..3 |
+| 1..3 | | `W` in the high 12 bits, `H` in the low 12 bits |
 
-Part A is followed by 10 Reed-Solomon parity bytes over part A (section 7.3), 20 bytes in total.
+Part A is followed by 4 Reed-Solomon parity bytes over part A (section 7.3), 8 bytes in total.
 
-If `nh > 0`, part B follows: `nh` hole records of 16 bytes each (`hx`, `hy`, `hw`, `hh` as u32), then `16*nh` RS parity bytes over the hole records.
+A symbol is wide when `W` or `H` exceeds 4095.
+A wide symbol writes 0 in both 12 bit fields and carries its size in part B.
 
-The `N = 20 + 32*nh` header bytes are XORed with scrambler output bytes 0 to `N-1` (section 7.5), so a uniform band never decodes as a valid header.
+Part B is present when the symbol is wide or `nh > 0`. Its data is, in order:
+
+- for a wide symbol, `W` and `H` as u32;
+- `nh` hole records (`hx`, `hy`, `hw`, `hh`), as u16, or as u32 in a wide symbol.
+
+Part B data is followed by as many RS parity bytes as it has data bytes.
+So `N = 8 + 16*nh`, or `N = 24 + 32*nh` for a wide symbol.
+
+The `N` header bytes are XORed with scrambler output bytes 0 to `N-1` (section 7.5), so a uniform band never decodes as a valid header.
 Both bands carry the same `N` bytes.
 
-Readers MUST reject a header with an unknown version, a reserved ECC family or palette, `W` or `H` below the minimum of section 4.3, or holes that break section 4.5.
+Readers MUST reject a header with an unknown version, palette code 3, only one 12 bit size field at 0, a wide size of at most 4095 per side, `W` or `H` below the minimum of section 4.3, or holes that break section 4.5.
 
 ## 7. Data encoding
 
@@ -325,7 +336,7 @@ The first `T` scrambled bits are mapped to data modules in the order of section 
 1. Find the three finders by their 1:1:3:1:1 ratio, in either polarity.
 2. Read the timing track of band A to get the module pitch, then decode part A. Fall back to band B. If both fail, combine both copies bit by bit with soft values before decoding.
 3. Try the mirrored interpretation when no header decodes.
-4. With `W` and `H` known, set the pitch from the finder distances, then read part B.
+4. Read part B, when present, along the timing track. With `W` and `H` known, refine the pitch from the finder distances.
 5. Predict all alignment pattern positions from the finders and the corner pattern, then refine from the nearest known patterns outward, checking each grid index. This handles perspective, lens distortion and non flat surfaces.
 6. Calibrate the palette from the swatches, then track it locally with the data modules themselves (the scrambler makes every color appear everywhere), which handles uneven lighting. For P8, estimate a position offset per color channel, which covers plate misregistration and lateral chromatic aberration.
 7. Mark modules whose color is ambiguous as erasures. Erasures cost one parity byte, errors cost two.
@@ -341,7 +352,7 @@ If band A and band B decode to different valid headers, a reader MAY try both; t
 - Creator tools SHOULD take holes as fractions of the symbol size, so they scale with it.
 - A symbol for photos SHOULD match the sensor aspect ratio (4:3); screens and projectors suit 16:9.
 - E25 is a sensible default. E6 suits screen captures, scans and lossless images, E12 clean print, E50 rough surfaces and outdoor use.
-- Holes cost only their area and 32 header bytes each, no parity.
+- Holes cost only their area and 16 header bytes each (32 in a wide symbol), no parity.
 - Symbols for machines at 1 pixel per module need a lossless image format: PNG allows 2^31 − 1 pixels per side, JPEG and lossy WebP destroy single pixel modules.
 - Screens and projectors SHOULD show the symbol at an integer number of device pixels per module, without resampling.
 - Single chip DLP projectors and PWM dimmed screens produce color bands on rolling shutter cameras; prefer 3 chip or laser projectors, and readers SHOULD expose for at least one frame period.
@@ -378,24 +389,27 @@ Test vectors live in `vectors/` (to be written with the reference implementation
 
 Payload bytes with codec none, by symbol size, from `tools/capacity.py --table`:
 
-| W × H | data | P2 E6 | P2 E25 | P2 E50 | P3 E25 | P8 E6 | P8 E25 | P8 E50 | E25 iid byte / P2 module errors |
+| W × H | P2 data | P2 E6 | P2 E25 | P2 E50 | P3 E25 | P8 E6 | P8 E25 | P8 E50 | E25 iid byte / P2 module errors |
 |---|---|---|---|---|---|---|---|---|---|
-| 64 × 64 | 82.3% | 384 | 306 | 201 | 464 | 1175 | 936 | 621 | 7.55% / 0.98% |
-| 177 × 177 | 95.4% | 3486 | 2781 | 1851 | 4185 | 10492 | 8380 | 5579 | 6.98% / 0.90% |
-| 256 × 192 | 95.7% | 5485 | 4383 | 2919 | 6603 | 16504 | 13216 | 8806 | 6.88% / 0.89% |
-| 800 × 600 | 97.3% | 54712 | 43720 | 29072 | 65554 | 164159 | 131183 | 87238 | 6.12% / 0.79% |
-| 1600 × 1200 | 97.4% | 219176 | 175112 | 116575 | 262737 | 657582 | 525486 | 349493 | 5.71% / 0.73% |
-| 3200 × 2400 | 97.5% | 877196 | 700988 | 466206 | 1051520 | 2631626 | 2103050 | 1398513 | 5.33% / 0.68% |
+| 25 × 25 | 42.2% | 23 | 17 | 9 | - | - | - | - | 4.05% / 0.52% |
+| 29 × 29 | 57.1% | 49 | 38 | 23 | 50 | 134 | 107 | 69 | 5.02% / 0.64% |
+| 64 × 64 | 88.1% | 412 | 328 | 216 | 486 | 1233 | 981 | 651 | 7.74% / 1.00% |
+| 177 × 177 | 96.3% | 3522 | 2817 | 1872 | 4208 | 10557 | 8442 | 5616 | 6.91% / 0.89% |
+| 256 × 192 | 96.3% | 5521 | 4417 | 2943 | 6609 | 16585 | 13227 | 8817 | 6.87% / 0.89% |
+| 800 × 600 | 97.4% | 54732 | 43692 | 29199 | 65594 | 164224 | 131200 | 87365 | 6.14% / 0.79% |
+| 1600 × 1200 | 97.5% | 219212 | 175148 | 116575 | 262778 | 657663 | 525567 | 349493 | 5.71% / 0.73% |
+| 3200 × 2400 | 97.5% | 877232 | 701024 | 466206 | 1051561 | 2631707 | 2103131 | 1398513 | 5.33% / 0.68% |
+| 8000 × 6000 | 97.5% | 5485239 | 4383591 | 2914764 | 6575348 | 16455718 | 13150774 | 8744318 | 4.90% / 0.63% |
 
 QR version 40 (177 × 177) holds 2953 bytes at L and 2331 at M.
-At equal parity the Tessera layout holds within about 1% of QR: the gains come from color, compression and size, not from the layout.
+At equal parity the Tessera layout holds about 2% more than QR: the gains come from color, compression and size, not from the layout.
 
 What one capture can hold, with a 4:3 symbol at 90% of the frame height, 3 pixels per module for P2 and 4.5 for P8:
 
 | capture | P2 symbol | P2 E25 | P8 symbol | P8 E25 |
 |---|---|---|---|---|
 | 1080p video frame | 432 × 324 | 12.7 KB | 288 × 216 | 16.8 KB |
-| 4K video frame | 864 × 648 | 51.0 KB | 576 × 432 | 67.8 KB |
+| 4K video frame | 864 × 648 | 51.0 KB | 576 × 432 | 67.9 KB |
 | 12 MP still | 1200 × 900 | 98 KB | 800 × 600 | 131 KB |
 
 These are best cases on a tripod.
@@ -410,7 +424,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 
 ## 13. Open questions and decision gates
 
-1. **ECC family.** Reed-Solomon on bytes is far from the channel limit on random errors: at E25 an 11000 block symbol fails at 5.1% iid byte errors (0.65% module errors in P2), while the hard decision limit at rate 3/4 is 4.2% bit errors. LDPC with soft decoding should need several times less parity on large symbols. Plan: Reed-Solomon stays for the header and small symbols, and a QC LDPC family becomes ECC family `01` for symbols above about 4 KB. Gate: measure the error statistics of real captures, then compare at equal symbol failure rate. Candidates: CCSDS AR4JA (the NASA/Caltech ARA patent US 7,343,539 is listed as expired; verify freedom to operate) or our own QC tables under CC0. Avoid 5G NR LDPC (licensed patents).
+1. **ECC family.** Reed-Solomon on bytes is far from the channel limit on random errors: at E25 an 11000 block symbol fails at 5.1% iid byte errors (0.65% module errors in P2), while the hard decision limit at rate 3/4 is 4.2% bit errors. LDPC with soft decoding should need several times less parity on large symbols. Plan: Reed-Solomon stays for the header and small symbols, and a QC LDPC family arrives as a new version for symbols above about 4 KB. Gate: measure the error statistics of real captures, then compare at equal symbol failure rate. Candidates: CCSDS AR4JA (the NASA/Caltech ARA patent US 7,343,539 is listed as expired; verify freedom to operate) or our own QC tables under CC0. Avoid 5G NR LDPC (licensed patents).
 2. **Name.** `Data Matrix`, `Grid Matrix` and `Ultracode` are existing symbologies. `QR Code` is a DENSO WAVE trademark, so names with QR (QR2, QRZ, dataQR, byteQR) invite trouble; QRZ is also a well known ham radio site. `ByteMatrix` is a ZXing class. `Tessera` collides with Tessera Technologies (now Adeia), Google's transparency log library and Tessera Labs.
 3. **Interleaver.** Block cyclic beats a golden ratio stride and a random permutation under 2D burst damage, but it degrades when the bytes per cell row share a large factor with `B`. A 2D lattice assignment over cells is slightly better on column bands, but its blocks come out unequal and above 255 bytes, so it would need a balancing step. Decide with `tools/burst_sim.py` on the final layout.
 4. **Finder ratio.** The finders match QR Code, so phone QR scanners will lock on and silently fail. That is harmless alone, but it may disturb a bootstrap QR code placed in a hole (README). Test, and change the ratio if needed.
@@ -432,7 +446,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 - **Why a scrambler and no masks:** one deterministic step instead of mask evaluation in every writer; compressed payloads are already random.
 - **Why block cyclic interleaving and 4×2 cells:** compact bytes limit how many bytes a blob of damage touches, and block cyclic spreads them evenly over the blocks.
 - **Why orthogonal header bands with timing:** a single straight defect must not kill both copies, and the header is read before the geometry is known.
-- **Why 32 bit dimensions:** line scan cameras read rolls of any length, and machines exchange lossless images at 1 pixel per module. The 8 extra header bytes per copy cost nothing in practice.
+- **Why 12 bit dimensions with a 32 bit escape:** small symbols carry an 8 byte header, while line scan rolls of any length and lossless images at 1 pixel per module can still exceed 4095 modules per side.
 - **Why no zero parity level:** a lossless channel can carry the file itself, and every optical channel has isolated defects. E6 repairs them for 1/16 of the area.
 - **Why no base64:** the symbol carries bytes natively; base64 adds 33%.
 - **Why brotli and not zstd:** see Appendix B. zstd also needs a frame header of about 9 bytes.

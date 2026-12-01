@@ -21,9 +21,9 @@ BITS = {"P2": 1, "P8": 3}
 LEVEL = "E25"
 
 
-def module_order(W, H):
+def module_order(W, H, pal):
     """x, y of each data module in SPEC 4.6 cell order."""
-    free = np.frombuffer(capacity.reserved_grid(W, H), np.uint8).reshape(H, W) == 0
+    free = np.frombuffer(capacity.reserved_grid(W, H, pal=pal), np.uint8).reshape(H, W) == 0
     ys, xs = np.nonzero(free)
     order = np.lexsort((xs % 4, ys % 2, xs // 4, ys // 2))  # last key is the primary one
     return xs[order], ys[order]
@@ -67,7 +67,7 @@ def masks(W, H):
 
 
 def run(W, H, pal, rng):
-    xs, ys = module_order(W, H)
+    xs, ys = module_order(W, H, pal)
     idx = -np.ones((H, W), np.int64)
     idx[ys, xs] = np.arange(len(xs))
     bits = BITS[pal]

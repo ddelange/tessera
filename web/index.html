@@ -64,8 +64,8 @@
     </fieldset>
 
     <fieldset><legend>Image</legend>
-      <label>Pixels per module <input type="number" id="px" value="4" min="1" max="64"></label>
-      <label>Quiet zone, modules <input type="number" id="quiet" value="4" min="2" max="32"></label>
+      <label>Pixels per module <input type="number" id="px" value="1" min="1" max="64"></label>
+      <label>Quiet zone, modules <input type="number" id="quiet" value="1" min="1" max="32"></label>
     </fieldset>
   </section>
 
@@ -130,14 +130,14 @@ function fit(length, pal, level, aspect, hole) {
     const W = Math.round(H * aspect);
     const holes = holesFor(W, H, hole);
     try {
-      const L = T.layout(W, H, holes);
+      const L = T.layout(W, H, holes, pal);
       return T.dataCapacity(L.M, pal, level) >= length ? { W, H, holes, M: L.M } : null;
     } catch (e) {
       lastError = e;
       return null;
     }
   };
-  const min = T.headerLength(hole ? 1 : 0) + 21;
+  const min = T.minSide(pal, hole ? 1 : 0);
   const bitsPerModule = [1, 1.5, 3][pal] * (1 - 2 ** level / 16);
   const limit = Math.min(2 ** 26, Math.max(8 * min, 2 * Math.ceil(Math.sqrt((length * 8) / bitsPerModule / aspect))));
   let lo = Math.max(min, Math.ceil(min / aspect)) - 1;
@@ -164,8 +164,8 @@ function colors(pal) {
 
 function render(sym) {
   const { W, H, grid, kind, pal } = sym;
-  const quiet = Math.max(2, Number($("quiet").value) || 4);
-  let px = Math.max(1, Number($("px").value) || 4);
+  const quiet = Math.max(1, Number($("quiet").value) || 1);
+  let px = Math.max(1, Number($("px").value) || 1);
   px = Math.min(px, Math.floor(MAX_SIDE / (Math.max(W, H) + 2 * quiet)));
   if (px < 1) throw new Error("symbol too large for a browser canvas");
 
@@ -180,7 +180,7 @@ function render(sym) {
   const canvas = $("canvas");
   canvas.width = (W + 2 * quiet) * px;
   canvas.height = (H + 2 * quiet) * px;
-  canvas.style.width = `${Math.max(canvas.width, Math.min(560, 4 * canvas.width))}px`; // preview only, the PNG keeps px
+  canvas.style.width = `${Math.max(canvas.width, Math.min(560, 16 * canvas.width))}px`; // preview only, the PNG keeps px
   const ctx = canvas.getContext("2d");
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = "#ffffff";

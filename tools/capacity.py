@@ -17,31 +17,39 @@ BITS = {"P2": lambda m: m, "P3": lambda m: m // 2 * 3, "P8": lambda m: 3 * m}
 LEVELS = ["E6", "E12", "E25", "E50"]  # parity fraction 2**code / 16
 
 
-def header_bytes(holes):
-    return 20 + 32 * len(holes)
+def header_bytes(W, H, holes):
+    """Part A is 4 data + 4 parity bytes; part B (32 bit dimensions, hole records) adds its own 1:1 parity."""
+    wide = max(W, H) > 4095
+    part_b = (8 if wide else 0) + len(holes) * (16 if wide else 8)
+    return 8 + 2 * part_b
 
 
-def fixed_rects(W, H, n):
+def band_length(W, H, holes, pal):
+    """Header bytes plus 4 palette block columns for P3 and P8."""
+    return header_bytes(W, H, holes) + (0 if pal == "P2" else 4)
+
+
+def fixed_rects(W, H, b):
     """Inclusive rects x0, y0, x1, y1 that are never data."""
     return [
         (0, 0, 7, 7), (W - 8, 0, W - 1, 7), (0, H - 8, 7, H - 1),  # finders + separators
-        (8, 0, n + 11, 8),  # band A: n header columns, 4 palette columns, timing row 8
-        (W - 9, 8, W - 1, n + 11),  # band B: n header rows, 4 palette rows, timing column W-9
+        (8, 0, b + 7, 8),  # band A: header columns, palette block, timing row 8
+        (W - 9, 8, W - 1, b + 7),  # band B: header rows, palette block, timing column W-9
         (W - 9, H - 9, W - 5, H - 5),  # corner alignment pattern
     ]
 
 
-def free_modules(W, H, holes=()):
+def free_modules(W, H, holes=(), pal="P2"):
     """Count data modules: everything not finder, band, alignment pattern or hole."""
-    return reserved_grid(W, H, holes).count(0)
+    return reserved_grid(W, H, holes, pal).count(0)
 
 
-def reserved_grid(W, H, holes=()):
+def reserved_grid(W, H, holes=(), pal="P2"):
     """Row major W*H bytearray, 1 where a module is not data."""
-    n = header_bytes(holes)
-    if W < n + 21 or H < n + 21:
-        raise ValueError(f"symbol too small: need W, H >= {n + 21}")
-    fixed = fixed_rects(W, H, n)
+    b = band_length(W, H, holes, pal)
+    if W < b + 17 or H < b + 17:
+        raise ValueError(f"symbol too small: need W, H >= {b + 17}")
+    fixed = fixed_rects(W, H, b)
     hole_rects = [(x, y, x + w - 1, y + h - 1) for x, y, w, h in holes]
     if sum(w * h for _, _, w, h in holes) * 4 > W * H:
         raise ValueError("holes cover more than 1/4 of the symbol")
@@ -121,21 +129,28 @@ def main():
     p.add_argument("--hole", action="append", default=[], type=lambda s: tuple(map(int, s.split(","))))
     p.add_argument("--table", action="store_true")
     a = p.parse_args()
-    sizes = [(64, 64), (177, 177), (256, 192), (800, 600), (1600, 1200), (3200, 2400)] if a.table else [tuple(a.dims)]
+    sizes = [(25, 25), (29, 29), (64, 64), (177, 177), (256, 192), (800, 600), (1600, 1200), (3200, 2400), (8000, 6000)] if a.table else [tuple(a.dims)]
     cols = [(pal, lvl) for pal in BITS for lvl in ("E6", "E25", "E50")]
-    print("W x H".ljust(12) + "data".rjust(7) + "".join(f"{pal}-{lvl}".rjust(11) for pal, lvl in cols) + "  E25 iid byte / P2 module errors")
+    print("W x H".ljust(12) + "P2 data".rjust(8) + "".join(f"{pal}-{lvl}".rjust(11) for pal, lvl in cols) + "  E25 iid byte / P2 module errors")
     for W, H in sizes:
-        m = free_modules(W, H, a.hole)
-        eps = iid_tolerance(m // 8, "E25")
+        m = {}
+        for pal in BITS:
+            try:
+                m[pal] = free_modules(W, H, a.hole, pal)
+            except ValueError:  # P3 and P8 need room for the palette blocks
+                pass
+        eps = iid_tolerance(m["P2"] // 8, "E25")
         print(
-            f"{W}x{H}".ljust(12) + f"{m / (W * H):.1%}".rjust(7)
-            + "".join(str(payload_capacity(m, pal, lvl)).rjust(11) for pal, lvl in cols)
+            f"{W}x{H}".ljust(12) + f"{m['P2'] / (W * H):.1%}".rjust(8)
+            + "".join(str(payload_capacity(m[pal], pal, lvl) if pal in m else "-").rjust(11) for pal, lvl in cols)
             + f"  {eps:.2%} / {1 - (1 - eps) ** (1 / 8):.2%}"
         )
 
 
 assert centers(21) == [6, 14] and centers(45) == [6, 38] and centers(77) == [6, 38, 70]
-assert free_modules(41, 41) == 41 * 41 - 3 * 64 - 2 * 24 * 9 - 25  # only the corner alignment pattern fits
+assert free_modules(25, 25) == 25 * 25 - 3 * 64 - 2 * 8 * 9 - 25  # only the corner alignment pattern fits
+assert free_modules(29, 29, pal="P8") == 29 * 29 - 3 * 64 - 2 * 12 * 9 - 25
+assert header_bytes(4095, 25, []) == 8 and header_bytes(4096, 25, []) == 24 and header_bytes(100, 100, [(40, 40, 9, 9)]) == 24
 assert payload_capacity(8 * 255, "P2", "E12") == 223 - 9  # two 2 byte varints
 
 if __name__ == "__main__":
