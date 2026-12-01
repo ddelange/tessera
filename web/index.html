@@ -9,6 +9,7 @@
   :root { color-scheme: light dark; --bg: #f6f6f4; --panel: #fff; --text: #1c1c1c; --muted: #6b6b6b; --line: #deded9; --accent: #2457c5; --error: #b3261e; }
   @media (prefers-color-scheme: dark) { :root { --bg: #161616; --panel: #202020; --text: #ececec; --muted: #9a9a9a; --line: #353535; --accent: #7aa2ff; --error: #ff8a80; } }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
   h1 { font-size: 18px; margin: 0 0 12px; }
   main { display: grid; grid-template-columns: minmax(280px, 340px) 1fr; gap: 16px; align-items: start; }
@@ -25,7 +26,7 @@
   .muted { color: var(--muted); font-size: 12px; }
   #error { color: var(--error); white-space: pre-wrap; }
   #out { overflow: auto; background: repeating-conic-gradient(var(--line) 0 25%, transparent 0 50%) 0 0 / 16px 16px; border-radius: 6px; padding: 8px; text-align: center; }
-  canvas { max-width: 100%; height: auto; image-rendering: pixelated; vertical-align: middle; }
+  #preview { max-width: 100%; height: auto; image-rendering: pixelated; vertical-align: middle; }
   table { border-collapse: collapse; margin-top: 10px; width: 100%; }
   td { padding: 3px 6px; border-top: 1px solid var(--line); vertical-align: top; }
   td:first-child { color: var(--muted); width: 9em; }
@@ -45,9 +46,9 @@
     <div id="fileinfo" class="muted" hidden><span></span> <button class="plain" id="clearfile">clear</button></div>
 
     <fieldset><legend>Symbol</legend>
-      <label>Palette <select id="pal"><option value="0">P2 two levels</option><option value="1">P3 three levels</option><option value="2">P8 eight colors</option></select></label>
+      <label>Palette <select id="pal"><option value="0">P2 two levels</option><option value="1">P3 three levels</option><option value="2" selected>P8 eight colors</option></select></label>
       <label id="inkrow">Ink color <input type="color" id="ink" value="#000000"></label>
-      <label>Error correction <select id="level"><option value="0">E6, 1/16 parity</option><option value="1">E12, 1/8 parity</option><option value="2" selected>E25, 1/4 parity</option><option value="3">E50, 1/2 parity</option></select></label>
+      <label>Error correction <select id="level"><option value="0" selected>E6, 1/16 parity</option><option value="1">E12, 1/8 parity</option><option value="2">E25, 1/4 parity</option><option value="3">E50, 1/2 parity</option></select></label>
       <label class="check"><input type="checkbox" id="boost" checked> raise the level while it fits the same size</label>
       <label>Aspect ratio <input type="text" id="aspect" value="4:3" placeholder="W:H or 1.85"></label>
       <div class="chips"></div>
@@ -72,7 +73,7 @@
   <section>
     <div class="bar"><button id="download">Download PNG</button><span id="status" class="muted"></span></div>
     <div id="error"></div>
-    <div id="out"><canvas id="canvas" width="1" height="1"></canvas></div>
+    <div id="out"><img id="preview" alt="Tessera symbol"></div>
     <table id="stats"></table>
   </section>
 </main>
@@ -162,7 +163,8 @@ function colors(pal) {
   return ["#ffffff", `#${mid.join("")}`, ink];
 }
 
-function render(sym) {
+// Renders to a PNG shown in an <img>, so the browser's own save, copy and drag work on it.
+async function render(sym) {
   const { W, H, grid, kind, pal } = sym;
   const quiet = Math.max(1, Number($("quiet").value) || 1);
   let px = Math.max(1, Number($("px").value) || 1);
@@ -177,10 +179,7 @@ function render(sym) {
   for (let i = 0; i < W * H; i++) pixels[i] = kind[i] === 2 ? 0xffffffff : packed[grid[i]];
   off.getContext("2d").putImageData(img, 0, 0);
 
-  const canvas = $("canvas");
-  canvas.width = (W + 2 * quiet) * px;
-  canvas.height = (H + 2 * quiet) * px;
-  canvas.style.width = `${Math.max(canvas.width, Math.min(560, 16 * canvas.width))}px`; // preview only, the PNG keeps px
+  const canvas = new OffscreenCanvas((W + 2 * quiet) * px, (H + 2 * quiet) * px);
   const ctx = canvas.getContext("2d");
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = "#ffffff";
@@ -194,7 +193,11 @@ function render(sym) {
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(logo, bx + (bw - logo.width * scale) / 2, by + (bh - logo.height * scale) / 2, logo.width * scale, logo.height * scale);
     }
-  return px;
+  const preview = $("preview");
+  URL.revokeObjectURL(preview.src);
+  preview.src = URL.createObjectURL(await canvas.convertToBlob({ type: "image/png" }));
+  preview.style.width = `${Math.max(canvas.width, Math.min(560, 16 * canvas.width))}px`; // display only, the PNG keeps px
+  return { px, width: canvas.width, height: canvas.height };
 }
 
 const fmt = (n) => n.toLocaleString("en-US");
@@ -215,7 +218,7 @@ async function build() {
     let level = want;
     if ($("boost").checked) while (level < 3 && T.dataCapacity(f.M, pal, level + 1) >= stream.length) level++;
     const sym = { ...T.encode({ stream, W: f.W, H: f.H, pal, level, holes: f.holes }), holes: f.holes };
-    const px = render(sym);
+    const { px, width, height } = await render(sym);
     const check = await T.decodeGrid(sym.grid, sym.W, sym.H).then(
       (out) => (out.decoded.length === decoded.length && out.decoded.every((v, i) => v === decoded[i]) ? "ok" : "MISMATCH"),
       (e) => `FAILED: ${e.message}`,
@@ -229,7 +232,7 @@ async function build() {
       ["Capacity", `${fmt(sym.K)} bytes, ${((100 * stream.length) / sym.K).toFixed(1)}% used, ${fmt(sym.B)} RS block${sym.B > 1 ? "s" : ""}`],
       ["Data modules", `${fmt(sym.M)}, ${((100 * sym.M) / (sym.W * sym.H)).toFixed(1)}% of the area`],
       ["Holes", f.holes.length ? f.holes.map((h) => `x ${h[0]} y ${h[1]} w ${h[2]} h ${h[3]}`).join("; ") : "none"],
-      ["Image", `${fmt($("canvas").width)} × ${fmt($("canvas").height)} px, ${px} px per module`],
+      ["Image", `${fmt(width)} × ${fmt(height)} px, ${px} px per module`],
       ["Round trip", check],
     ];
     $("stats").replaceChildren(...rows.map(([k, v]) => {
@@ -279,13 +282,10 @@ $("logo").addEventListener("change", async () => {
 });
 $("download").addEventListener("click", () => {
   if (!current) return;
-  $("canvas").toBlob((blob) => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `tessera-${current.W}x${current.H}-${["P2", "P3", "P8"][current.pal]}-${T.LEVELS[current.level]}.png`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  });
+  const a = document.createElement("a");
+  a.href = $("preview").src;
+  a.download = `tessera-${current.W}x${current.H}-${["P2", "P3", "P8"][current.pal]}-${T.LEVELS[current.level]}.png`;
+  a.click();
 });
 build();
 </script>

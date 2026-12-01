@@ -1,0 +1,19 @@
+# Test vectors
+
+`vectors.json` is a list of symbols, generated from the JS encoder by `node vectors/generate.mjs`.
+Regenerate after any encoder change and review the diff.
+
+Fields of each vector:
+
+- `name`, and `damage`: `null` for a clean symbol, else what was done to the clean grid.
+- `W`, `H`: the size of `grid` as given. A mirrored vector has them swapped.
+- `pal`, `level`, `codec`, `kind`: the codes of SPEC sections 6 and 7.1.
+- `holes`: the `[hx, hy, hw, hh]` records of the clean symbol.
+- `stream`: the content stream in hex before padding (SPEC 7.1). Clean vectors only, else `null`.
+- `decoded`: the decoded payload in hex. For kind typed it includes the media type prefix.
+- `grid`: `H` strings of `W` digits, the palette symbol of each module. Hole modules hold 0 in clean vectors.
+
+Conformance (SPEC 11):
+
+- Writers: for every vector with a `stream`, encoding it with `W`, `H`, `pal`, `level` and `holes` gives exactly `grid`.
+- Readers: every `grid` decodes to `decoded`, `kind` and `codec`. Damaged vectors stay within the bounds of SPEC 7.2, and the generator checks that.

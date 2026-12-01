@@ -379,11 +379,11 @@ Codec output is not required to be identical across writers.
 Reader conformance:
 
 - A reader MUST decode every test vector module grid, including the variants with injected errors and erasures within the bounds of section 7.2.
-- It MUST support all palettes, codecs, holes and mirrored grids.
+- It MUST support all palettes, codecs, holes and mirrored grids. A mirror image read with the finders in their normal orientation gives the transposed grid.
 - It MUST accept symbols up to 4096×4096 modules and decoded payloads up to 16 MiB. It MAY accept larger ones.
 - Image capture quality is not a conformance matter; a grading method is an open question.
 
-Test vectors live in `vectors/` (to be written with the reference implementations).
+Test vectors live in `vectors/vectors.json`, described in `vectors/README.md`.
 
 ## 12. Capacity
 
