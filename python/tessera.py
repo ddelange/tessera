@@ -1,28 +1,35 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["brotli>=1.2"]  # output_buffer_limit bounds decoding
+# dependencies = ["brotli>=1.2", "numpy"]  # brotli output_buffer_limit bounds decoding
 # ///
 """Independent Tessera (SPEC.md draft v0.2) reference writer and reader, on module grids.
 
 Usage:
   tessera.py check vectors/vectors.json   run the writer and reader conformance checks (SPEC 11)
   tessera.py --selftest                   check the Reed-Solomon errors and erasures decoder
+  tessera.py bench W H pal level          encode and decode a random payload that fills the capacity
 """
 import json
 import random
 import sys
+import time
 import zlib
 
 import brotli
+import numpy as np
 
 DARK = (1, 2, 7)  # 5: darkest symbol of P2, P3, P8
 SIZE = (2, 3, 8)
+DATA, HOLE = 255, 254  # layout markers, never palette symbols
 LIMIT = 16 << 20  # 10, 11: own bound on the decoded payload
 # 5.2: 3 bit Gray code -> (first, second) level pair
 P3_PAIR = {0b000: (0, 0), 0b001: (0, 1), 0b011: (0, 2), 0b010: (1, 2),
            0b110: (2, 2), 0b111: (2, 1), 0b101: (2, 0), 0b100: (1, 0)}
-P3_CODE = {v: k for k, v in P3_PAIR.items()}
+P3_ENC = np.array([P3_PAIR[c] for c in range(8)], np.uint8)  # code -> pair
+P3_DEC = np.full(9, 8, np.uint8)  # 3 * first + second -> code, 8 marks the erasure (1,1)
+for _c, (_a, _b) in P3_PAIR.items():
+    P3_DEC[3 * _a + _b] = _c
 
 # 7.3: GF(2^8) with 0x11D, alpha = 2
 EXP, LOG = [0] * 510, [0] * 256
@@ -41,6 +48,9 @@ def div(a, b):
     return EXP[(LOG[a] - LOG[b]) % 255] if a else 0
 
 
+MUL = np.array([[mul(a, b) for b in range(256)] for a in range(256)], np.uint8)
+
+
 def peval(poly, x):  # polynomial with lowest degree first
     y = 0
     for c in reversed(poly):
@@ -57,18 +67,16 @@ def pmul(a, b):
 
 
 def rs_parity(data, p):
-    """7.3: remainder of data(x) * x^p by g(x) = prod (x - alpha^i), i < p, highest degree first."""
+    """7.3: remainder of data(x) * x^p by g(x) = prod (x - alpha^i), i < p, highest degree first; one codeword per row."""
     g = [1]
     for i in range(p):
         g = pmul(g, [EXP[i], 1])  # lowest first: alpha^i + x
-    g = g[::-1]
-    rem = [0] * p
-    for d in data:
-        f = d ^ rem[0]
-        rem = rem[1:] + [0]
-        for j in range(p):
-            rem[j] ^= mul(g[j + 1], f)
-    return rem
+    tg = MUL[:, g[-2::-1]]  # row f: f * g_(p-1), ..., f * g_0
+    d = np.asarray(data, np.uint8)
+    rem = np.zeros((len(np.atleast_2d(d)), p + 1), np.uint8)  # last column stays 0
+    for col in np.atleast_2d(d).T:  # long division, one data byte per step, all rows at once
+        rem[:, :p] = rem[:, 1:] ^ tg[col ^ rem[:, 0]]
+    return rem[:, :p] if d.ndim == 2 else rem[0, :p]
 
 
 def rs_decode(cw, p, erasures=()):
@@ -126,7 +134,7 @@ def scrambler(count):
         s ^= s >> 17
         s ^= s << 5 & 0xFFFFFFFF
         out[i] = s & 0xFF
-    return out
+    return np.frombuffer(out, np.uint8)
 
 
 def header_len(W, H, nh):  # 6: N
@@ -148,7 +156,7 @@ def overlaps(a, b):  # inclusive rectangles (x0, y0, x1, y1)
 
 
 def layout(W, H, pal, holes):
-    """Section 4: fixed module values (None = data, -1 = hole), the data module order, and N."""
+    """Section 4: the symbol of every fixed module, DATA for data modules, HOLE for holes; and N."""
     N = header_len(W, H, len(holes))
     G = N + 4 * (pal > 0)
     dark, size = DARK[pal], SIZE[pal]
@@ -167,49 +175,95 @@ def layout(W, H, pal, holes):
     if 4 * sum(h[2] * h[3] for h in holes) > W * H:
         raise ValueError('holes cover more than a quarter (4.5)')
 
-    m = [[None] * W for _ in range(H)]
-
-    def fill(r, f):
-        for y in range(r[1], r[3] + 1):
-            for x in range(r[0], r[2] + 1):
-                m[y][x] = f(x, y)
-
-    for r in corners:  # 4.2: finder with light separator
-        fill(r, lambda x, y: 0)
+    m = np.full((H, W), DATA, np.uint8)
+    for x0, y0, x1, y1 in corners:  # 4.2: finder with light separator
+        m[y0:y1 + 1, x0:x1 + 1] = 0
+    ring = np.maximum(*np.abs(np.mgrid[-3:4, -3:4]))  # distance from the center, as rings
     for fx, fy in ((0, 0), (W - 7, 0), (0, H - 7)):
-        fill((fx, fy, fx + 6, fy + 6), lambda x, y: dark * (max(abs(x - fx - 3), abs(y - fy - 3)) != 2))
-    # 4.3: band A, header bytes (written by the encoder), palette block, timing row 8
-    fill(bands[0], lambda x, y: dark * (x % 2 == 0) if y == 8 else 0 if x < 8 + N else (2 * (y // 2) + (x - 8 - N) // 2) % size)
-    # band B, timing column W-9
-    fill(bands[1], lambda x, y: dark * (y % 2 == 0) if x == W - 9 else 0 if y < 8 + N else (2 * ((x - W + 8) // 2) + (y - 8 - N) // 2) % size)
+        m[fy:fy + 7, fx:fx + 7] = dark * (ring != 2)
+    # 4.3: bands (header bytes stay 0 until the encoder writes them), timing tracks, palette blocks
+    m[0:9, 8:G + 8] = 0
+    m[8, 8:G + 8:2] = dark  # (x, 8) dark for even x
+    m[8:G + 8, W - 9:W] = 0
+    m[8:G + 8:2, W - 9] = dark  # (W-9, y) dark for even y
+    for k in range(8 if pal else 0):  # swatch k shows k mod size
+        a, b = 2 * (k % 2), 2 * (k // 2)
+        m[b:b + 2, 8 + N + a:10 + N + a] = k % size  # band A: column 8+N+a, row b
+        m[8 + N + a:10 + N + a, W - 8 + b:W - 6 + b] = k % size  # band B: row 8+N+a, column W-8+b
     # 4.4: alignment patterns, the corner pattern always, with grid index bits
+    ring = np.maximum(*np.abs(np.mgrid[-2:3, -2:3]))
     for i, x in enumerate(grid_positions(W)):
         for j, y in enumerate(grid_positions(H)):
             r = (x - 2, y - 2, x + 2, y + 2)
             if (x, y) != (W - 7, H - 7) and any(overlaps(r, o) for o in corners + bands + [cp] + hr):
                 continue
-            idx = {(-1, -1): i >> 1 & 1, (1, -1): i & 1, (-1, 1): j >> 1 & 1, (1, 1): j & 1}
-            fill(r, lambda u, w: dark * idx.get((u - x, w - y), max(abs(u - x), abs(w - y)) != 1))
-    for r in hr:  # 4.5
-        fill(r, lambda x, y: -1)
-    # 4.6: data modules by 4x2 cells, sorted by (y/2, x/4, y mod 2, x mod 4)
-    # ponytail: lists of tuples, about 4 GB and 50 s at 4096x4096 P8 (SPEC 11 minimum); flat bytearrays if that matters
-    data =[(x, y) for y0 in range(0, H, 2) for x0 in range(0, W, 4)
-            for y in range(y0, min(y0 + 2, H)) for x in range(x0, min(x0 + 4, W)) if m[y][x] is None]
-    return m, data, N
+            pat = dark * (ring != 1)
+            pat[1, 1], pat[1, 3], pat[3, 1], pat[3, 3] = (dark * v for v in (i >> 1 & 1, i & 1, j >> 1 & 1, j & 1))
+            m[y - 2:y + 3, x - 2:x + 3] = pat
+    for hx, hy, hw, hh in holes:  # 4.5
+        m[hy:hy + hh, hx:hx + hw] = HOLE
+    return m, N
+
+
+def cell_order(a, fill):
+    """4.6: all modules of grid a, padded with fill to whole 4x2 cells, sorted by (y/2, x/4, y mod 2, x mod 4)."""
+    H, W = a.shape
+    p = np.full((-(-H // 2) * 2, -(-W // 4) * 4), fill, np.uint8)
+    p[:H, :W] = a
+    return p.reshape(len(p) // 2, 2, -1, 4).transpose(0, 2, 1, 3).ravel()  # axes (y/2, x/4, y mod 2, x mod 4)
+
+
+def from_cell_order(v, H, W):  # inverse of cell_order
+    H2, W4 = -(-H // 2) * 2, -(-W // 4) * 4
+    return v.reshape(H2 // 2, W4 // 4, 2, 4).transpose(0, 2, 1, 3).reshape(H2, W4)[:H, :W]
 
 
 def blocks(pal, M, level):
-    """7.2: T, C and the (n_i, p_i) of every RS block."""
+    """7.2: T, C and the RS blocks as groups (count, n, p) of equal blocks, in block order."""
     T = (M, M // 2 * 3, 3 * M)[pal]
     C = T // 8
     B = -(-C // 255)
-    ns = [C // B + (i < C % B) for i in range(B)]
-    return T, C, [(n, -(-(n << level) // 16)) for n in ns]
+    if not B:
+        return T, C, []
+    sizes = ((C % B, C // B + 1), (B - C % B, C // B))  # n_i = C/B + 1 for i < C mod B
+    return T, C, [(count, n, -(-(n << level) // 16)) for count, n in sizes if count]
 
 
-def interleave_order(bl):  # 7.4: (block, byte) for each interleaved byte
-    return [(i, j) for j in range(max(n for n, _ in bl)) for i, (n, _) in enumerate(bl) if j < n]
+def interleave_order(groups):
+    """7.4: for each interleaved byte, its index in the codewords concatenated in block order."""
+    n = np.repeat([g[1] for g in groups], [g[0] for g in groups])  # n_i
+    j = np.arange(n.max())[:, None]
+    return (np.cumsum(n) - n + j)[j < n]  # byte j of block i, j outer, i inner
+
+
+def to_modules(pal, bits, M):
+    """7.6: the first T scrambled bits -> M data module symbols."""
+    if pal == 0:
+        return bits
+    codes = bits.reshape(-1, 3) @ np.array([4, 2, 1], np.uint8)  # first bit is the MSB
+    if pal == 2:
+        return codes
+    vals = np.zeros(M, np.uint8)  # 5.2: an odd last module is level 0
+    vals[:M // 2 * 2] = P3_ENC[codes].ravel()
+    return vals
+
+
+def from_modules(pal, vals, C):
+    """7.6 in reverse: data module symbols -> the first C scrambled bytes, and which of them are erasures.
+    5: symbols outside the palette and the P3 pair (1,1) are erasures, and so is every byte holding one of their bits."""
+    if pal == 0:
+        bits, bad = vals & 1, vals > 1
+    else:
+        if pal == 1:
+            q = len(vals) // 2
+            a, b = vals[0:2 * q:2], vals[1:2 * q:2]
+            codes = P3_DEC[np.where((a < 3) & (b < 3), 3 * a + b, 4)]
+        else:
+            codes = np.where(vals < 8, vals, 8)
+        bad = np.repeat(codes > 7, 3)
+        bits = codes[:, None] >> np.array([2, 1, 0], np.uint8)  # first bit is the MSB
+        bits &= 1
+    return np.packbits(bits.ravel()[:8 * C]), bad[:8 * C].reshape(C, 8).any(1)
 
 
 def header_bytes(W, H, pal, level, holes):  # 6, before scrambling
@@ -219,44 +273,39 @@ def header_bytes(W, H, pal, level, holes):  # 6, before scrambling
     for h in holes:
         for v in h:
             b += v.to_bytes(4 if wide else 2, 'big')
-    return a + rs_parity(a, 4) + (b + rs_parity(b, len(b)) if b else [])
+    return a + rs_parity(a, 4).tolist() + (b + rs_parity(b, len(b)).tolist() if b else [])
 
 
 def encode(stream, W, H, pal, level, holes):
     """Content stream bytes -> module grid (sections 4, 6, 7)."""
     holes = [tuple(h) for h in holes]
-    m, data, N = layout(W, H, pal, holes)
-    T, C, bl = blocks(pal, len(data), level)
-    K = sum(n - p for n, p in bl)
+    m, N = layout(W, H, pal, holes)
+    cells = cell_order(m, HOLE)
+    is_data = cells == DATA
+    M = int(is_data.sum())
+    T, C, groups = blocks(pal, M, level)
+    K = sum(c * (n - p) for c, n, p in groups)
     if K < 7 or len(stream) > K:
         raise ValueError(f'stream of {len(stream)} bytes, capacity K = {K} (7.2)')
-    stream = bytes(stream) + bytes(K - len(stream))
+    s = np.frombuffer(bytes(stream) + bytes(K - len(stream)), np.uint8)
     cws, at = [], 0
-    for n, p in bl:  # 7.2, 7.3
-        d = list(stream[at:at + n - p])
-        at += n - p
-        cws.append(d + rs_parity(d, p))
-    inter = [cws[i][j] for i, j in interleave_order(bl)]  # 7.4
+    for c, n, p in groups:  # 7.2, 7.3: one block per row
+        d = s[at:at + c * (n - p)].reshape(c, n - p)
+        at += d.size
+        cws.append(np.hstack([d, rs_parity(d, p)]).ravel())
     nbytes = (T + 7) // 8
     scr = scrambler(max(N, nbytes))
-    bits = [((inter[i] if i < C else 0) ^ scr[i]) >> (7 - k) & 1 for i in range(nbytes) for k in range(8)][:T]  # 7.5
-    g = [[0 if v is None or v < 0 else v for v in row] for row in m]
-    if pal == 0:  # 7.6
-        for (x, y), b in zip(data, bits):
-            g[y][x] = b
-    elif pal == 1:
-        for q in range(len(data) // 2):
-            pair = P3_PAIR[bits[3 * q] << 2 | bits[3 * q + 1] << 1 | bits[3 * q + 2]]
-            for (x, y), v in zip(data[2 * q:2 * q + 2], pair):
-                g[y][x] = v
-    else:
-        for q, (x, y) in enumerate(data):
-            g[y][x] = bits[3 * q] << 2 | bits[3 * q + 1] << 1 | bits[3 * q + 2]
+    b = np.zeros(nbytes, np.uint8)
+    b[:C] = np.concatenate(cws)[interleave_order(groups)]  # 7.4
+    bits = np.unpackbits(b ^ scr[:nbytes])[:T]  # 7.5
+    cells[is_data] = to_modules(pal, bits, M)  # 7.6
+    g = from_cell_order(cells, H, W)
+    g[g == HOLE] = 0  # 11: holes are 0 in the module grid
     for i, v in enumerate(header_bytes(W, H, pal, level, holes)):  # 4.3, 6: scrambled, both bands
         for band in (0, 1):
-            for b in range(8):
-                x, y = band_xy(band, W, i, b)
-                g[y][x] = DARK[pal] * ((v ^ scr[i]) >> (7 - b) & 1)
+            for k in range(8):
+                x, y = band_xy(band, W, i, k)
+                g[y, x] = DARK[pal] * ((v ^ scr[i]) >> (7 - k) & 1)
     return g
 
 
@@ -270,19 +319,19 @@ def rs_candidates(a, b, p):
 
 def read_header(g):
     """6, 8.2-8.4: (W, H, pal, level, holes) or None."""
-    H, W = len(g), len(g[0])
+    H, W = g.shape
     if W < 25 or H < 25:
         return None
     scr = scrambler(120)
 
-    def band(k, lo, hi):  # header bytes lo..hi-1, nonzero module = 1, unscrambled
+    def band(k, lo, hi):  # header bytes lo..hi-1, nonzero module = 1 (4.3), unscrambled
         out = []
         for i in range(lo, hi):
             v = 0
             for b in range(8):
                 x, y = band_xy(k, W, i, b)
-                v = v << 1 | (g[y][x] != 0)
-            out.append(v ^ scr[i])
+                v = v << 1 | int(g[y, x] != 0)
+            out.append(v ^ int(scr[i]))
         return out
 
     for a in rs_candidates(band(0, 0, 8), band(1, 0, 8), 4):
@@ -321,44 +370,29 @@ def read_header(g):
 
 def read_data(g, W, H, pal, level, holes):
     """7 in reverse: modules -> bytes with erasures -> unscramble -> deinterleave -> RS -> content stream."""
-    m, data, N = layout(W, H, pal, holes)
-    T, C, bl = blocks(pal, len(data), level)
-    K = sum(n - p for n, p in bl)
-    if K < 7:
-        raise ValueError(f'K = {K} < 7 (7.2)')
-    bits = []  # None marks an erased bit
-    if pal == 0:
-        bits = [v if v < 2 else None for v in (g[y][x] for x, y in data)]
-    elif pal == 1:
-        for q in range(len(data) // 2):
-            (x0, y0), (x1, y1) = data[2 * q:2 * q + 2]
-            c = P3_CODE.get((g[y0][x0], g[y1][x1]))  # 5.2: (1,1) and unknown levels are erasures
-            bits += [None] * 3 if c is None else [c >> 2, c >> 1 & 1, c & 1]
-    else:
-        for x, y in data:
-            v = g[y][x]
-            bits += [None] * 3 if v > 7 else [v >> 2, v >> 1 & 1, v & 1]
-    scr = scrambler(C)
-    raw, erased = [], []
-    for i in range(C):
-        chunk = bits[8 * i:8 * i + 8]
-        if None in chunk:
-            erased.append(i)
-        raw.append(sum((b or 0) << (7 - k) for k, b in enumerate(chunk)) ^ scr[i])
-    cws = [[0] * n for n, _ in bl]  # 7.4 in reverse
-    ers = [[] for _ in bl]
-    erased = set(erased)
-    for t, (i, j) in enumerate(interleave_order(bl)):
-        cws[i][j] = raw[t]
-        if t in erased:
-            ers[i].append(j)
-    stream = []
-    for i, ((n, p), cw) in enumerate(zip(bl, cws)):
-        r = rs_decode(cw, p, ers[i])
-        if r is None:
-            raise ValueError(f'RS block {i} of {len(bl)} uncorrectable ({len(ers[i])} erasures, p = {p})')
-        stream += r[:n - p]
-    return parse_stream(bytes(stream))
+    m, N = layout(W, H, pal, holes)
+    vals = cell_order(g, 0)[cell_order(m, HOLE) == DATA]  # 4.6
+    T, C, groups = blocks(pal, len(vals), level)
+    if sum(c * (n - p) for c, n, p in groups) < 7:
+        raise ValueError('K < 7 (7.2)')
+    raw, erased = from_modules(pal, vals, C)
+    order = interleave_order(groups)
+    cw, er = np.empty(C, np.uint8), np.empty(C, bool)
+    cw[order], er[order] = raw ^ scrambler(C), erased  # 7.5, then 7.4 in reverse
+    stream, at, first = [], 0, 0
+    for c, n, p in groups:
+        rows, rer = cw[at:at + c * n].reshape(c, n), er[at:at + c * n].reshape(c, n)
+        at += c * n
+        # a zero remainder means zero syndromes: only the other blocks need the decoder
+        bad = rer.any(1) | (rs_parity(rows[:, :n - p], p) != rows[:, n - p:]).any(1)
+        for i in np.flatnonzero(bad):
+            r = rs_decode(rows[i].tolist(), p, np.flatnonzero(rer[i]).tolist())
+            if r is None:
+                raise ValueError(f'RS block {first + i} uncorrectable ({rer[i].sum()} erasures, p = {p})')
+            rows[i] = r
+        first += c
+        stream.append(rows[:, :n - p].ravel())
+    return parse_stream(np.concatenate(stream).tobytes())
 
 
 def leb128(s, at):  # 7.1: unsigned, minimal, 1..8 bytes
@@ -419,7 +453,8 @@ def parse_stream(s):
 
 def decode(g):
     """Module grid -> (payload, kind, codec, note). 8, 11: try the transposed grid when no header decodes."""
-    for note, grid in (('', g), ('mirrored', [list(r) for r in zip(*g)])):
+    g = np.asarray(g, np.uint8)
+    for note, grid in (('', g), ('mirrored', g.T)):
         hdr = read_header(grid)
         if hdr:
             return (*read_data(grid, *hdr), note)
@@ -429,14 +464,13 @@ def decode(g):
 def check(path):
     fails = 0
     for v in json.load(open(path)):
-        grid = [[int(c) for c in row] for row in v['grid']]
+        grid = np.frombuffer(''.join(v['grid']).encode(), np.uint8).reshape(v['H'], v['W']) - ord('0')
         if v['stream'] is None:
             print(f"{v['name']}: writer skip, no stream")
         else:
             try:
-                g = encode(bytes.fromhex(v['stream']), v['W'], v['H'], v['pal'], v['level'], v['holes'])
-                diff = [(x, y) for y in range(v['H']) for x in range(v['W']) if g[y][x] != grid[y][x]]
-                why = f'{len(diff)} modules differ, first at {diff[0]}' if diff else ''
+                diff = np.argwhere(encode(bytes.fromhex(v['stream']), v['W'], v['H'], v['pal'], v['level'], v['holes']) != grid)
+                why = f'{len(diff)} modules differ, first at (x, y) = {tuple(diff[0][::-1].tolist())}' if len(diff) else ''
             except ValueError as e:
                 why = str(e)
             fails += bool(why)
@@ -453,13 +487,13 @@ def check(path):
 
 
 def selftest():
-    assert bytes(scrambler(8)).hex() == '3aabac26af231a71'  # 7.5
+    assert scrambler(8).tobytes().hex() == '3aabac26af231a71'  # 7.5
     rnd = random.Random(1)
     for _ in range(300):
         n = rnd.randint(2, 255)
         p = rnd.randint(1, n - 1)
         data = [rnd.randrange(256) for _ in range(n - p)]
-        cw = data + rs_parity(data, p)
+        cw = data + rs_parity(data, p).tolist()
         assert rs_decode(cw, p) == cw
         s = rnd.randint(0, p)
         e = rnd.randint(0, (p - s) // 2)
@@ -472,9 +506,34 @@ def selftest():
     return 0
 
 
+def bench(W, H, pal, level):
+    """Encode and decode a random codec none payload that fills the capacity; print the times and peak RSS."""
+    import resource
+
+    def leb(n):  # 7.1: unsigned LEB128
+        return bytes([n & 0x7F | 0x80]) + leb(n >> 7) if n > 0x7F else bytes([n])
+
+    m, _ = layout(W, H, pal, [])
+    K = sum(c * (n - p) for c, n, p in blocks(pal, int((m == DATA).sum()), level)[2])
+    P = next(P for P in range(K - 7, -1, -1) if 5 + 2 * len(leb(P)) + P <= K)
+    payload = random.randbytes(P)
+    stream = b'\0' + 2 * leb(P) + payload + zlib.crc32(payload).to_bytes(4, 'big')
+    t0 = time.perf_counter()
+    g = encode(stream, W, H, pal, level, [])
+    t1 = time.perf_counter()
+    assert decode(g)[0] == payload
+    t2 = time.perf_counter()
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss << (0 if sys.platform == 'darwin' else 10)
+    print(f'{W}x{H} P{SIZE[pal]} E{(6, 12, 25, 50)[level]}: {P} payload bytes, '
+          f'encode {t1 - t0:.1f} s, decode {t2 - t1:.1f} s, peak RSS {rss >> 20} MiB')
+    return 0
+
+
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--selftest']:
         sys.exit(selftest())
     if sys.argv[1:2] == ['check'] and len(sys.argv) == 3:
         sys.exit(check(sys.argv[2]))
+    if sys.argv[1:2] == ['bench'] and len(sys.argv) == 6:
+        sys.exit(bench(*map(int, sys.argv[2:])))
     sys.exit(__doc__)
