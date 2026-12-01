@@ -446,6 +446,9 @@ Beyond one capture, the size limit becomes the number of captures (open question
 - **Why a scrambler and no masks:** one deterministic step instead of mask evaluation in every writer; compressed payloads are already random.
 - **Why block cyclic interleaving and 4×2 cells:** compact bytes limit how many bytes a blob of damage touches, and block cyclic spreads them evenly over the blocks.
 - **Why orthogonal header bands with timing:** a single straight defect must not kill both copies, and the header is read before the geometry is known.
+- **Why 7×7 finders:** finding the symbol comes first, at the resolution limit of about 3 pixels per module, where a 7 module finder spans about 21 pixels. The 3 module center keeps the 1:1:3:1:1 runs rare in scrambled data and distinct from the 5×5 alignment patterns. Their fixed cost only matters on the smallest symbols.
+- **Why the header is black and white in every palette:** it is read before the palette is known and before any color calibration, it is the single point of failure, and photo formats store color at half resolution. A color header would save area only on the smallest color symbols.
+- **Why one layout and no micro symbols:** a single finder layout like Micro QR would shrink the smallest symbols, but short payloads are better served by QR Code, which every phone camera reads.
 - **Why 12 bit dimensions with a 32 bit escape:** small symbols carry an 8 byte header, while line scan rolls of any length and lossless images at 1 pixel per module can still exceed 4095 modules per side.
 - **Why no zero parity level:** a lossless channel can carry the file itself, and every optical channel has isolated defects. E6 repairs them for 1/16 of the area.
 - **Why no base64:** the symbol carries bytes natively; base64 adds 33%.
