@@ -3,7 +3,7 @@
 
 export const PALETTE_SIZES = [2, 3, 8]; // palette code -> number of symbols
 export const LEVELS = ["E6", "E12", "E25", "E50"]; // parity 2^code / 16
-export const CODECS = ["none", "brotli"];
+export const CODECS = ["none", "deflate-raw", "brotli"];
 export const KINDS = ["binary", "text", "typed"];
 const S = 32;
 
@@ -260,6 +260,9 @@ export function encode({ stream, W, H, pal, level, holes = [] }) {
   return { W, H, pal, level, grid, kind: L.kind, N, M, C, K, B: bl.length };
 }
 
+async function pipe(bytes, stream) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+}
 // Brotli comes from the vendored brotli-wasm build: Chrome has no brotli in compression streams,
 // and native encoders do not promise quality 11.
 let brotliWasm;
@@ -273,10 +276,16 @@ function brotli() {
   return brotliWasm;
 }
 
-export const compress = async (bytes, codec) => (codec ? (await brotli()).compress(bytes, { quality: 11 }) : bytes);
+export async function compress(bytes, codec) {
+  if (codec === 2) return (await brotli()).compress(bytes, { quality: 11 });
+  return codec ? pipe(bytes, new CompressionStream(CODECS[codec])) : bytes;
+}
 
 // ponytail: no output cap, fine for checking our own symbols; the camera reader must stop at the declared decoded length (SPEC 7.1)
-const decompress = async (bytes, codec) => (codec ? (await brotli()).decompress(bytes) : bytes);
+async function decompress(bytes, codec) {
+  if (codec === 2) return (await brotli()).decompress(bytes);
+  return codec ? pipe(bytes, new DecompressionStream(CODECS[codec])) : bytes;
+}
 
 // Decode a clean symbol grid (W*H palette symbols). Throws on any damage: error correction comes with the reader.
 export async function decodeGrid(grid, W, H) {
@@ -329,7 +338,7 @@ export async function decodeGrid(grid, W, H) {
     return v;
   };
   const [codec, kind] = [stream[0] >> 6, (stream[0] >> 4) & 3];
-  if (codec > 1 || kind === 3 || stream[0] & 0x0f) throw new Error("reserved content byte value");
+  if (codec === 3 || kind === 3 || stream[0] & 0x0f) throw new Error("reserved content byte value");
   const encLen = readLeb();
   const decLen = readLeb();
   if (pos + encLen + 4 > stream.length) throw new Error("content stream longer than capacity");
@@ -356,7 +365,7 @@ export async function selfTest() {
   let n = 0;
   for (const pal of [0, 1, 2])
     for (const level of [0, 1, 2, 3])
-      for (const codec of [0, 1])
+      for (const codec of [0, 1, 2])
         for (const holes of [[], [[40, 50, 30, 20]], [[40, 50, 30, 20], [90, 50, 10, 10]]]) {
           const stream = contentStream({ codec, kind: 1, encoded: await compress(text, codec), decoded: text });
           const sym = encode({ stream, W: 150, H: 130 + pal, pal, level, holes });

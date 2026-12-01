@@ -15,7 +15,7 @@ Goals:
 - Error correction from 6.25% to 50% parity, never more than 2× the raw area.
 - Built in payload compression.
 - Declared holes for logos or text, which cost no error correction.
-- A spec small enough to implement from scratch in any language with a brotli library.
+- A spec small enough to implement from scratch in any language with a deflate and a brotli library.
 
 Non goals:
 
@@ -230,14 +230,14 @@ Encoding runs in this order: content stream (7.1), split into blocks (7.2), Reed
 | CRC | 4 | CRC-32 (as zlib `crc32`) of the decoded payload |
 | padding | rest | `0x00` up to the data capacity `K` |
 
-Codec: `00` none, `01` brotli (RFC 7932), `10` and `11` reserved.
+Codec: `00` none, `01` deflate-raw (RFC 1951), `10` brotli (RFC 7932), `11` reserved.
 Kind: `00` binary, `01` UTF-8 text, `10` typed, `11` reserved.
 A typed payload starts with one length byte and an RFC 6838 media type in ASCII (for example `image/avif`), followed by the content.
 
 Readers:
 
 - MUST reject reserved values, nonzero reserved bits, and a content stream longer than `K`.
-- MUST implement both codecs.
+- MUST implement all three codecs.
 - MUST stop decoding and reject when the output exceeds the decoded length.
 - MUST verify the CRC and MUST reject a mismatch.
 - MUST reject invalid UTF-8 for kind text, and MUST NOT strip a BOM. Writers SHOULD NOT write one.
@@ -335,7 +335,7 @@ If band A and band B decode to different valid headers, a reader MAY try both; t
 
 ## 9. Writing and rendering (informative)
 
-- Encode the payload with brotli at quality 11 and keep it when it is smaller than the payload, else use `none`. Writers without a quality 11 encoder MAY use a lower quality.
+- Encode the payload with every codec and keep the smallest, `none` included. Use zopfli for deflate-raw and quality 11 for brotli.
 - Pick the smallest `W × H` with the requested aspect ratio, palette, level and holes whose capacity `K` fits the content stream. `tools/capacity.py` implements the layout and capacity rules.
 - Writers SHOULD raise the ECC level when the content stream still fits the same `W × H`.
 - Creator tools SHOULD take holes as fractions of the symbol size, so they scale with it.
@@ -436,7 +436,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 - **Why no zero parity level:** a lossless channel can carry the file itself, and every optical channel has isolated defects. E6 repairs them for 1/16 of the area.
 - **Why no base64:** the symbol carries bytes natively; base64 adds 33%.
 - **Why brotli and not zstd:** see Appendix B. zstd also needs a frame header of about 9 bytes.
-- **Why only brotli:** brotli 11 was smaller than deflate on every input above about 60 bytes (Appendix B), and readers need a brotli decoder anyway, so a second codec only adds reader work and test vectors. Browsers decode brotli natively only in Safari and Firefox, and Python's standard library has no brotli, so web readers and the Python reference bundle a brotli library.
+- **Why deflate-raw at all:** browsers (`CompressionStream`), Python, Java, Swift (zlib) and Go encode and decode it natively, so a browser writer without a brotli encoder still compresses. Browsers decode brotli natively only in Safari and Firefox, so web readers bundle a brotli decoder with its 122 KB dictionary.
 
 ## Appendix B. Codec measurements
 
