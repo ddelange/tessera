@@ -7,3 +7,5 @@ serve:
 test:
 	node web/tessera.js
 	uv run --script tools/capacity.py 25 25 >/dev/null
+	uv run --script python/tessera.py --selftest
+	uv run --script python/tessera.py check vectors/vectors.json >/dev/null

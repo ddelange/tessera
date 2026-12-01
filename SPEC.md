@@ -38,13 +38,13 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in RF
 ## 3. Symbol overview
 
 ```
-x: 0     8           8+N  +4                   W-9 W-8   W-1
-   +-----+------------+----+  . . . . . . . . . .+-+-----+
-   |  F  |  header A  |pal |   data              |t|  F  |   rows 0..7
-   +-----+------------+----+                     | +-----+
-         | timing row 8    |      a              |t|hdr B|   rows 8..8+N-1
-   |                                             |t|  pal|   rows 8+N..8+N+3
-   |   a          a  +----------+  a             +-+-----+
+x: 0     8           8+N  +4                     W-9 W-8   W-1
+   +-----+------------+----+  . . . . . . . . . . . +-------+
+   |  F  |  header A  |pal |   data                 |   F   |   rows 0..7
+   +-----+------------+----+                      +-+-------+
+         | timing row 8    |      a               |t| hdr B |   rows 8..8+N-1
+   |                                              |t|  pal  |   rows 8+N..8+N+3
+   |   a          a  +----------+  a              +-+-------+
    |                 |   hole   |                         |
    |   a          a  +----------+  a          a           |
    +-----+                                                |
@@ -99,6 +99,7 @@ Band B, vertical, reserves `[W-9, W-1] × [8, G+7]`:
 - Column `W-9` is the timing track: module `(W-9, y)` is dark when `y` is even.
 
 Header bits use palette symbol 0 for 0 and the darkest symbol for 1.
+A reader of a module grid reads any nonzero symbol in a header module as 1.
 Swatch `k` shows palette symbol `k mod size`, where size is 2, 3 or 8.
 
 The symbol MUST satisfy `W >= G + 17` and `H >= G + 17`: without holes, at least 25×25 in P2 and 29×29 in P3 and P8.
@@ -126,8 +127,10 @@ c_i  = 6 + (2*i*span + n) / (2*n)      for i = 0..n
 
 This gives `c_0 = 6` and `c_n = A - 7`.
 
-The corner pattern centered at `(W-7, H-7)` is always present and gives the fourth corner for perspective correction.
-For every other pair `(c_i, c_j)` an alignment pattern with index `(i, j)` is centered at `(c_i, c_j)` unless its footprint `[x-2, x+2] × [y-2, y+2]` intersects a finder corner, a band, the corner pattern or a hole.
+Let `x_i` (`i = 0..n_W`) be the positions for `A = W`, and `y_j` (`j = 0..n_H`) those for `A = H`.
+The pattern with index `(i, j)` is centered at `(x_i, y_j)`.
+The corner pattern, index `(n_W, n_H)` at `(W-7, H-7)`, is never omitted and gives the fourth corner for perspective correction.
+Every other pattern is omitted when its footprint `[x-2, x+2] × [y-2, y+2]` intersects a finder corner, a band, the corner pattern or a hole.
 
 ### 4.5 Holes
 
@@ -144,7 +147,7 @@ Writers SHOULD keep a light margin of at least 1 module inside the hole edge, ar
 
 ### 4.6 Data modules
 
-Every module that is not in a finder corner, a band, a hole or an alignment pattern is a data module.
+Every module that is not in a finder corner, a band, a hole or an alignment pattern (the corner pattern included) is a data module.
 Data modules are ordered by cells of 4×2 modules, so each byte covers a compact patch:
 sort by `(y / 2, x / 4, y mod 2, x mod 4)`.
 `M` is the number of data modules.
@@ -153,6 +156,7 @@ sort by `(y / 2, x / 4, y mod 2, x mod 4)`.
 
 In every palette, symbol 0 is light (no ink) and the highest symbol is dark (full ink).
 Finders, separators, timing tracks, alignment patterns, header bytes and the quiet zone use only these two.
+A data module symbol outside the palette, such as 2 in a P2 symbol, is an erasure.
 
 ### 5.1 P2: two levels (code 0)
 
@@ -163,7 +167,8 @@ A P2 symbol MAY be rendered inverted (light on dark); readers SHOULD accept both
 ### 5.2 P3: three levels (code 1)
 
 Levels 0 light, 1 mid, 2 dark.
-Two consecutive data modules in the order of section 4.6 (horizontal neighbors, except next to reserved modules) carry 3 bits, by a 3 bit Gray code around the 3×3 grid of level pairs, center excluded:
+Pair `q` is data modules `2q` and `2q+1` in the order of section 4.6.
+It carries 3 bits, by a 3 bit Gray code around the 3×3 grid of level pairs, center excluded; the leftmost digit is the first bit in the stream:
 
 | bits | 000 | 001 | 011 | 010 | 110 | 111 | 101 | 100 |
 |---|---|---|---|---|---|---|---|---|
@@ -221,10 +226,10 @@ Part B is present when the symbol is wide or `nh > 0`. Its data is, in order:
 Part B data is followed by as many RS parity bytes as it has data bytes.
 So `N = 8 + 16*nh`, or `N = 24 + 32*nh` for a wide symbol.
 
-The `N` header bytes are XORed with scrambler output bytes 0 to `N-1` (section 7.5), so a uniform band never decodes as a valid header.
+Header parity is computed first, then the `N` header bytes are XORed with scrambler output bytes 0 to `N-1` (section 7.5, starting from the seed), so a uniform band never decodes as a valid header.
 Both bands carry the same `N` bytes.
 
-Readers MUST reject a header with an unknown version, palette code 3, only one 12 bit size field at 0, a wide size of at most 4095 per side, `W` or `H` below the minimum of section 4.3, or holes that break section 4.5.
+Readers MUST reject a header with an unknown version, palette code 3, only one 12 bit size field at 0, a wide size with both `W` and `H` at most 4095, `W` or `H` that do not match the sampled grid or are below the minimum of section 4.3, `W × H` of 2^53 or more, `K < 7` (section 7.2), or holes that break section 4.5.
 
 ## 7. Data encoding
 
@@ -243,13 +248,16 @@ Encoding runs in this order: content stream (7.1), split into blocks (7.2), Reed
 
 Codec: `00` none, `01` deflate-raw (RFC 1951), `10` brotli (RFC 7932), `11` reserved.
 Kind: `00` binary, `01` UTF-8 text, `10` typed, `11` reserved.
-A typed payload starts with one length byte and an RFC 6838 media type in ASCII (for example `image/avif`), followed by the content.
+A typed payload is one length byte `L`, then `L` bytes of RFC 6838 media type in ASCII (for example `image/avif`), then the content.
+The decoded length and the CRC cover all of it.
 
 Readers:
 
-- MUST reject reserved values, nonzero reserved bits, and a content stream longer than `K`.
+- MUST reject reserved values, nonzero reserved bits, and length fields that run past `K` together with the CRC.
+- MUST reject a typed media type that runs past the end of the payload or is not ASCII.
 - MUST implement all three codecs.
-- MUST stop decoding and reject when the output exceeds the decoded length.
+- MUST stop decoding when the output exceeds the decoded length, and MUST reject output whose length differs from it. For codec none both lengths MUST be equal.
+- MUST reject a compressed payload that is not exactly one complete stream: truncated, or followed by trailing bytes.
 - MUST verify the CRC and MUST reject a mismatch.
 - MUST reject invalid UTF-8 for kind text, and MUST NOT strip a BOM. Writers SHOULD NOT write one.
 - MUST ignore the padding content.
@@ -319,8 +327,8 @@ output s & 0xFF
 The first 8 output bytes are `3A AB AC 26 AF 23 1A 71`.
 
 The data bit stream is the `C` interleaved bytes followed by `T - 8C` zero bits.
-Byte `i` of the bit stream (the last one padded to 8 bits) is XORed with scrambler output byte `i`, counting from the seed.
-Parity is computed before scrambling.
+Byte `i` of the bit stream (the last one padded to 8 bits) is XORed with scrambler output byte `i`, counting from the seed: the header and the data each start their own sequence at the seed.
+All parity, the header's included, is computed before scrambling.
 There is no mask selection: the scrambler makes every symbol statistically uniform, which also gives readers every palette color in every neighborhood for local calibration.
 
 ### 7.6 Module mapping
@@ -334,7 +342,7 @@ The first `T` scrambled bits are mapped to data modules in the order of section 
 ## 8. Reading (informative)
 
 1. Find the three finders by their 1:1:3:1:1 ratio, in either polarity.
-2. Read the timing track of band A to get the module pitch, then decode part A. Fall back to band B. If both fail, combine both copies bit by bit with soft values before decoding.
+2. Read the timing track of band A to get the module pitch. Decode part A, then part B, each from band A, then from band B, then from both combined: bytes where the copies disagree become erasures, or soft values when reading an image.
 3. Try the mirrored interpretation when no header decodes.
 4. Read part B, when present, along the timing track. With `W` and `H` known, refine the pitch from the finder distances.
 5. Predict all alignment pattern positions from the finders and the corner pattern, then refine from the nearest known patterns outward, checking each grid index. This handles perspective, lens distortion and non flat surfaces.
@@ -373,7 +381,7 @@ Readers:
 
 ## 11. Conformance
 
-Writer conformance: for the same content stream bytes, `W`, `H`, palette, level and holes, every writer MUST produce the identical module grid.
+Writer conformance: for the same content stream bytes, `W`, `H`, palette, level and holes, every writer MUST produce the identical module grid, with 0 in every hole module.
 Codec output is not required to be identical across writers.
 
 Reader conformance:
@@ -425,13 +433,14 @@ Beyond one capture, the size limit becomes the number of captures (open question
 ## 13. Open questions and decision gates
 
 1. **ECC family.** Reed-Solomon on bytes is far from the channel limit on random errors: at E25 an 11000 block symbol fails at 5.1% iid byte errors (0.65% module errors in P2), while the hard decision limit at rate 3/4 is 4.2% bit errors. LDPC with soft decoding should need several times less parity on large symbols. Plan: Reed-Solomon stays for the header and small symbols, and a QC LDPC family arrives as a new version for symbols above about 4 KB. Gate: measure the error statistics of real captures, then compare at equal symbol failure rate. Candidates: CCSDS AR4JA (the NASA/Caltech ARA patent US 7,343,539 is listed as expired; verify freedom to operate) or our own QC tables under CC0. Avoid 5G NR LDPC (licensed patents).
-2. **Name.** `Data Matrix`, `Grid Matrix` and `Ultracode` are existing symbologies. `QR Code` is a DENSO WAVE trademark, so names with QR (QR2, QRZ, dataQR, byteQR) invite trouble; QRZ is also a well known ham radio site. `ByteMatrix` is a ZXing class. `Tessera` collides with Tessera Technologies (now Adeia), Google's transparency log library and Tessera Labs.
+2. **Name.** `Data Matrix`, `Grid Matrix` and `Ultracode` are existing symbologies. `QR Code` is a DENSO WAVE trademark, so names with QR (QR2, QRZ, dataQR, byteQR) invite trouble; QRZ is also a well known ham radio site. `ByteMatrix` is a ZXing class. `Tessera` collides with Tessera Technologies (now Adeia), Google's transparency log library and Tessera Labs, but stays for now. Screened alternatives, free on npm and PyPI: intarsia (no collision found), chromatrix (two games), cosmati.
 3. **Interleaver.** Block cyclic beats a golden ratio stride and a random permutation under 2D burst damage, but it degrades when the bytes per cell row share a large factor with `B`. A 2D lattice assignment over cells is slightly better on column bands, but its blocks come out unequal and above 255 bytes, so it would need a balancing step. Decide with `tools/burst_sim.py` on the final layout.
 4. **Finder ratio.** The finders match QR Code, so phone QR scanners will lock on and silently fail. That is harmless alone, but it may disturb a bootstrap QR code placed in a hole (README). Test, and change the ratio if needed.
 5. **P27 palette** (3 levels per CMY channel, 4.75 bits per module) for palette code 3, once P8 reading is proven.
 6. **Multi capture, after v1.** v1 covers single captures. Stitching several photos of one huge symbol (a building wall) or a fountain coded multi frame stream for screens can follow as an extension. The alignment grid indices are the first step for stitching.
 7. **Alignment spacing.** Fixed `S = 32` costs about 2.5% of the area. Decide by reader tests on curved and handheld captures.
-8. **Grading and corpus.** A print and display grading method (like ISO/IEC 15415) and a synthetic capture corpus: blur, noise, JPEG with 4:2:0 chroma, perspective, color cast.
+8. **Conformance suite.** Negative vectors (reserved values, bad lengths, CRC mismatch, decompression bombs, invalid headers), damage at the exact bound and mixed errors and erasures, header damage in both bands and in part B, blocks with unequal parity, wide P3 and P8, 3 holes, and a 4096×4096 vector.
+9. **Grading and corpus.** A print and display grading method (like ISO/IEC 15415) and a synthetic capture corpus: blur, noise, JPEG with 4:2:0 chroma, perspective, color cast.
 
 ## Appendix A. Rationale and prior art
 
