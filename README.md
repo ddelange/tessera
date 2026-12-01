@@ -20,8 +20,11 @@ The plan is a zero install reader: a static web page.
 It scans live with `getUserMedia` (1080p to 4K video frames) and takes full resolution stills through `<input type="file" accept="image/*" capture>`.
 A writer can put a small QR code with the reader URL into a hole, so any phone camera finds the reader.
 
-## Implementation plan
+## Next
 
-1. Python reference (spec clarity, test vector generator).
-2. Pure JS (independent second implementation, browser reader and writer). Two independent implementations that agree on the test vectors prove the spec.
-3. Rust core later, compiled to wasm for fast browser decoding and wrapped with UniFFI for Swift and Kotlin apps, instead of hand ports.
+1. Camera reader in the browser: finder detection, perspective, sampling, palette calibration, and Reed-Solomon errors and erasures decoding in `web/tessera.js`, which today decodes only clean grids.
+2. Capture test bench: print and display symbols, photograph them and measure the error statistics. The data settles SPEC open questions 1 (Reed-Solomon or LDPC) and 3 (interleaver).
+3. Conformance suite: SPEC open question 8.
+4. Rust core, compiled to wasm for fast browser decoding and wrapped with UniFFI for Swift and Kotlin apps, instead of hand ports.
+
+Code level shortcuts are marked with `ponytail:` comments.

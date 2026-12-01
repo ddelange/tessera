@@ -385,6 +385,7 @@ def read_data(g, W, H, pal, level, holes):
         at += c * n
         # a zero remainder means zero syndromes: only the other blocks need the decoder
         bad = rer.any(1) | (rs_parity(rows[:, :n - p], p) != rows[:, n - p:]).any(1)
+        # ponytail: damaged blocks decode one at a time, about 4 ms each (1.5 min for a 4096x4096 symbol damaged in every block); vectorize rs_decode if that matters
         for i in np.flatnonzero(bad):
             r = rs_decode(rows[i].tolist(), p, np.flatnonzero(rer[i]).tolist())
             if r is None:
