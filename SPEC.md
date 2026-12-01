@@ -1,6 +1,7 @@
 # Tessera symbology, draft v0.2
 
 Status: brainstorm draft, not frozen. License: BSD 3-Clause (`LICENSE`).
+v1 protects the data with LDPC and keeps Reed-Solomon for the header (Appendix A). Until the LDPC family is specified (open question 1), sections 7.2 to 7.4 describe the Reed-Solomon draft, and symbols written by the draft will not decode with v1 readers.
 "Tessera" is a working name (see [open questions](#13-open-questions-and-decision-gates)).
 
 ## 1. Scope
@@ -296,6 +297,8 @@ A symbol fails when any block fails, so large symbols tolerate less random damag
 
 ### 7.3 Reed-Solomon
 
+The header uses this code in v1. For the data, v1 replaces it with LDPC (open question 1).
+
 The field is GF(2^8) with primitive polynomial `x^8 + x^4 + x^3 + x^2 + 1` (0x11D) and generator element α = 2.
 For `p` parity bytes the generator polynomial is `g(x) = (x - α^0)(x - α^1)...(x - α^(p-1))`.
 Codewords are systematic: the data bytes, then the remainder of `data(x) · x^p` divided by `g(x)`, highest degree first.
@@ -432,7 +435,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 
 ## 13. Open questions and decision gates
 
-1. **ECC family.** Reed-Solomon on bytes is far from the channel limit on random errors: at E25 an 11000 block symbol fails at 5.1% iid byte errors (0.65% module errors in P2), while the hard decision limit at rate 3/4 is 4.2% bit errors. LDPC with soft decoding should need several times less parity on large symbols. Plan: Reed-Solomon stays for the header and small symbols, and a QC LDPC family arrives as a new version for symbols above about 4 KB. Gate: measure the error statistics of real captures, then compare at equal symbol failure rate. Candidates: CCSDS AR4JA (the NASA/Caltech ARA patent US 7,343,539 is listed as expired; verify freedom to operate) or our own QC tables under CC0. Avoid 5G NR LDPC (licensed patents).
+1. **LDPC code family.** Decided: v1 protects the data with LDPC and keeps Reed-Solomon for the header (Appendix A). Open: a specifiable quasi cyclic family with a dual diagonal (IRA) or protograph structure, fixed shift tables per level, a deterministic lifting and shortening rule, a linear time encoder, and a check of every lifting size with `tools/ecc_sim.py`. Candidates: our own tables, or CCSDS AR4JA and C2 (the NASA/Caltech ARA patent US 7,343,539 is listed as expired; verify freedom to operate). Avoid 5G NR LDPC (licensed patents). Readers must output per module confidence and flag glare and smudges as erasures. The capture bench must confirm that real errors are mostly soft and flaggable rather than confident bursts such as grid slips or JPEG blocks; if not, revisit.
 2. **Name.** `Data Matrix`, `Grid Matrix` and `Ultracode` are existing symbologies. `QR Code` is a DENSO WAVE trademark, so names with QR (QR2, QRZ, dataQR, byteQR) invite trouble; QRZ is also a well known ham radio site. `ByteMatrix` is a ZXing class. `Tessera` collides with Tessera Technologies (now Adeia), Google's transparency log library and Tessera Labs, but stays for now. Screened alternatives, free on npm and PyPI: intarsia (no collision found), chromatrix (two games), cosmati.
 3. **Interleaver.** Block cyclic beats a golden ratio stride and a random permutation under 2D burst damage, but it degrades when the bytes per cell row share a large factor with `B`. A 2D lattice assignment over cells is slightly better on column bands, but its blocks come out unequal and above 255 bytes, so it would need a balancing step. Decide with `tools/burst_sim.py` on the final layout.
 4. **Finder ratio.** The finders match QR Code, so phone QR scanners will lock on and silently fail. That is harmless alone, but it may disturb a bootstrap QR code placed in a hole (README). Test, and change the ratio if needed.
@@ -454,6 +457,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 - **Why a scrambler and no masks:** one deterministic step instead of mask evaluation in every writer; compressed payloads are already random.
 - **Why block cyclic interleaving and 4×2 cells:** compact bytes limit how many bytes a blob of damage touches, and block cyclic spreads them evenly over the blocks.
 - **Why orthogonal header bands with timing:** a single straight defect must not kill both copies, and the header is read before the geometry is known.
+- **Why LDPC for the data and Reed-Solomon for the header:** `tools/ecc_sim.py` models a camera channel on the real layout: Gaussian noise on the sampled levels plus glare blobs. At equal parity, soft min sum LDPC decodes at 5 to 10 times the module error rate that Reed-Solomon with erasures survives, from 64×64 to 1000×800 symbols, and at equal robustness it needs about a quarter of the parity. Reed-Solomon only wins where blobs read as confident wrong bits, which is why readers flag them as erasures. The header stays Reed-Solomon: it is tiny, read before any calibration, and its exact bound `2e + s <= p` keeps it simple.
 - **Why 7×7 finders:** finding the symbol comes first, at the resolution limit of about 3 pixels per module, where a 7 module finder spans about 21 pixels. The 3 module center keeps the 1:1:3:1:1 runs rare in scrambled data and distinct from the 5×5 alignment patterns. Their fixed cost only matters on the smallest symbols.
 - **Why the header is black and white in every palette:** it is read before the palette is known and before any color calibration, it is the single point of failure, and photo formats store color at half resolution. A color header would save area only on the smallest color symbols.
 - **Why one layout and no micro symbols:** a single finder layout like Micro QR would shrink the smallest symbols, but short payloads are better served by QR Code, which every phone camera reads.
