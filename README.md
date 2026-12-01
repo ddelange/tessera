@@ -2,7 +2,7 @@
 
 An open 2D matrix symbology with no size limit: rectangular, 2 level, 3 level or 8 color, Reed-Solomon protected, brotli compressed, with declared holes for logos.
 
-Working name. Status: draft spec and a browser writer.
+Working name. Status: draft spec and a browser writer. License: [BSD 3-Clause](LICENSE), spec and code.
 
 - [SPEC.md](SPEC.md): the draft specification.
 - [web/](web/): writer page and the JS encoder (`web/tessera.js`). Run `make serve` and open http://localhost:8000. `make test` runs the self checks.

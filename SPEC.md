@@ -1,6 +1,6 @@
 # Tessera symbology, draft v0.2
 
-Status: brainstorm draft, not frozen.
+Status: brainstorm draft, not frozen. License: BSD 3-Clause (`LICENSE`).
 "Tessera" is a working name (see [open questions](#13-open-questions-and-decision-gates)).
 
 ## 1. Scope
@@ -429,10 +429,9 @@ Beyond one capture, the size limit becomes the number of captures (open question
 3. **Interleaver.** Block cyclic beats a golden ratio stride and a random permutation under 2D burst damage, but it degrades when the bytes per cell row share a large factor with `B`. A 2D lattice assignment over cells is slightly better on column bands, but its blocks come out unequal and above 255 bytes, so it would need a balancing step. Decide with `tools/burst_sim.py` on the final layout.
 4. **Finder ratio.** The finders match QR Code, so phone QR scanners will lock on and silently fail. That is harmless alone, but it may disturb a bootstrap QR code placed in a hole (README). Test, and change the ratio if needed.
 5. **P27 palette** (3 levels per CMY channel, 4.75 bits per module) for palette code 3, once P8 reading is proven.
-6. **Multi capture.** Stitching several photos of one huge symbol (a building wall) or a fountain coded multi frame stream for screens. The alignment grid indices are the first step for stitching.
+6. **Multi capture, after v1.** v1 covers single captures. Stitching several photos of one huge symbol (a building wall) or a fountain coded multi frame stream for screens can follow as an extension. The alignment grid indices are the first step for stitching.
 7. **Alignment spacing.** Fixed `S = 32` costs about 2.5% of the area. Decide by reader tests on curved and handheld captures.
 8. **Grading and corpus.** A print and display grading method (like ISO/IEC 15415) and a synthetic capture corpus: blur, noise, JPEG with 4:2:0 chroma, perspective, color cast.
-9. **License.** Proposal: spec under CC BY 4.0, code under Apache 2.0 for its patent grant, and a royalty free commitment from the authors.
 
 ## Appendix A. Rationale and prior art
 
