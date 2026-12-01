@@ -18,7 +18,7 @@ LEVELS = ["E12", "E25", "E38", "E50"]  # parity fraction (code + 1) / 8
 
 
 def header_bytes(holes):
-    return 12 + 16 * len(holes)
+    return 20 + 32 * len(holes)
 
 
 def fixed_rects(W, H, n):
@@ -130,7 +130,7 @@ def main():
 
 
 assert centers(21) == [6, 14] and centers(45) == [6, 38] and centers(77) == [6, 38, 70]
-assert free_modules(33, 33) == 33 * 33 - 3 * 64 - 2 * 16 * 9 - 25  # only the corner alignment pattern fits
+assert free_modules(41, 41) == 41 * 41 - 3 * 64 - 2 * 24 * 9 - 25  # only the corner alignment pattern fits
 assert payload_capacity(8 * 255, "P2", "E12") == 223 - 9  # two 2 byte varints
 
 if __name__ == "__main__":

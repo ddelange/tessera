@@ -6,4 +6,4 @@ serve:
 
 test:
 	node web/tessera.js
-	uv run --script tools/capacity.py 33 33 >/dev/null
+	uv run --script tools/capacity.py 41 41 >/dev/null

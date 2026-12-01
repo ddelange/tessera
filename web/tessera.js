@@ -81,7 +81,7 @@ function leb128(v) {
   return out;
 }
 
-export const headerLength = (nh) => 12 + 16 * nh;
+export const headerLength = (nh) => 20 + 32 * nh;
 const overlap = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 
 export function centers(A) {
@@ -94,7 +94,7 @@ export function centers(A) {
 export function layout(W, H, holes = []) {
   const N = headerLength(holes.length);
   if (!(W >= N + 21 && H >= N + 21)) throw new Error(`symbol too small: W and H must be at least ${N + 21}`);
-  if (W > 65535 || H > 65535) throw new Error("W and H must be at most 65535");
+  if (W * H >= 2 ** 53) throw new Error("W × H must stay below 2^53");
   if (holes.length > 3) throw new Error("at most 3 holes");
   const fixed = [
     [0, 0, 7, 7], [W - 8, 0, W - 1, 7], [0, H - 8, 7, H - 1], // finders + separators
@@ -173,11 +173,14 @@ export function contentStream({ codec, kind, encoded, decoded }) {
   ]);
 }
 
+const u32 = (v) => [v >>> 24, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff];
+const readU32 = (b, i) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+
 function headerBytes(W, H, pal, level, holes) {
-  const a = [1, (pal << 4) | (level << 2) | holes.length, W >> 8, W & 0xff, H >> 8, H & 0xff];
-  const bytes = [...a, ...rsParity(a, 6)];
+  const a = [1, (pal << 4) | (level << 2) | holes.length, ...u32(W), ...u32(H)];
+  const bytes = [...a, ...rsParity(a, 10)];
   if (holes.length) {
-    const b = holes.flatMap((h) => h.flatMap((v) => [v >> 8, v & 0xff]));
+    const b = holes.flatMap((h) => h.flatMap(u32));
     bytes.push(...b, ...rsParity(b, b.length));
   }
   const sc = scramblerBytes(bytes.length);
@@ -265,19 +268,19 @@ const decompress = (bytes, codec) => (codec ? pipe(bytes, new DecompressionStrea
 
 // Decode a clean symbol grid (W*H palette symbols). Throws on any damage: error correction comes with the reader.
 export async function decodeGrid(grid, W, H) {
-  const sc = scramblerBytes(60);
+  const sc = scramblerBytes(headerLength(3));
   const band = (n) => Uint8Array.from({ length: n }, (_, i) => {
     let v = 0;
     for (let b = 0; b < 8; b++) v = (v << 1) | (grid[b * W + 8 + i] ? 1 : 0);
     return v ^ sc[i];
   });
-  let hb = band(12);
-  if (!rsValid(hb, 6) || hb[0] !== 1 || hb[1] >> 6) throw new Error("header part A invalid");
+  let hb = band(20);
+  if (!rsValid(hb, 10) || hb[0] !== 1 || hb[1] >> 6) throw new Error("header part A invalid");
   const [pal, level, nh] = [(hb[1] >> 4) & 3, (hb[1] >> 2) & 3, hb[1] & 3];
-  if (pal === 3 || ((hb[2] << 8) | hb[3]) !== W || ((hb[4] << 8) | hb[5]) !== H) throw new Error("header part A does not match the grid");
+  if (pal === 3 || readU32(hb, 2) !== W || readU32(hb, 6) !== H) throw new Error("header part A does not match the grid");
   hb = band(headerLength(nh));
-  if (nh && !rsValid(hb.subarray(12), 8 * nh)) throw new Error("header part B invalid");
-  const holes = Array.from({ length: nh }, (_, h) => [0, 1, 2, 3].map((f) => (hb[12 + 8 * h + 2 * f] << 8) | hb[13 + 8 * h + 2 * f]));
+  if (nh && !rsValid(hb.subarray(20), 16 * nh)) throw new Error("header part B invalid");
+  const holes = Array.from({ length: nh }, (_, h) => [0, 1, 2, 3].map((f) => readU32(hb, 20 + 16 * h + 4 * f)));
 
   const L = layout(W, H, holes);
   const order = dataOrder(L);
@@ -334,8 +337,8 @@ export async function selfTest() {
   check(hex(scramblerBytes(8)) === "3a ab ac 26 af 23 1a 71", "scrambler test vector");
   check(crc32(new TextEncoder().encode("123456789")) === 0xcbf43926, "crc32 check value");
   // numbers from tools/capacity.py
-  check(layout(33, 33).M === 584, "33x33 data modules");
-  for (const [W, H, pal, level, want] of [[64, 64, 2, 0, 1125], [177, 177, 1, 3, 2797], [800, 600, 0, 1, 43674], [1600, 1200, 2, 3, 349493]])
+  check(layout(41, 41).M === 1032, "41x41 data modules");
+  for (const [W, H, pal, level, want] of [[64, 64, 2, 0, 1095], [177, 177, 1, 3, 2785], [800, 600, 0, 1, 43720], [1600, 1200, 2, 3, 349493]])
     check(payloadCapacity(dataCapacity(layout(W, H).M, pal, level)) === want, `capacity ${W}x${H}`);
   const text = new TextEncoder().encode("https://example.com/ ".repeat(40));
   let n = 0;
@@ -349,7 +352,9 @@ export async function selfTest() {
           check(hex(out.decoded) === hex(text) && out.pal === pal && out.level === level, `round trip ${pal} ${level} ${codec}`);
           n++;
         }
-  console.log(`selfTest: ${n} round trips done`);
+  const wide = encode({ stream: contentStream({ codec: 0, kind: 1, encoded: text, decoded: text }), W: 70000, H: 41, pal: 0, level: 1 });
+  check((await decodeGrid(wide.grid, wide.W, wide.H)).decoded.length === text.length, "70000 module wide strip round trip");
+  console.log(`selfTest: ${n + 1} round trips done`);
 }
 
 if (typeof process !== "undefined" && import.meta.url === `file://${process.argv[1]}`) await selfTest();

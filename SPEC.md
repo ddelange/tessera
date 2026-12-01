@@ -10,7 +10,7 @@ The symbol size has no practical limit: the capturing camera sensor is the limit
 
 Goals:
 
-- Rectangular symbols of any size from 33×33 up to 65535×65535 modules.
+- Rectangular symbols from 41×41 modules up to 2^32 − 1 modules per side and fewer than 2^53 modules in total.
 - Three palettes: 2 levels (1 bit per module), 3 levels (1.5 bits), 8 colors (3 bits).
 - Error correction from 12.5% to 50% parity, never more than 2× the raw area.
 - Built in payload compression.
@@ -27,7 +27,7 @@ Non goals:
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in RFC 2119.
 
 - All arithmetic is on non negative integers. `a / b` is floor division. `ceil(a / b)` is `(a + b - 1) / b`.
-- Every value in this spec fits in a signed 32 bit integer. Implementations MUST compute `x + w` style sums in at least 32 bits.
+- `W × H` MUST be less than 2^53, so every value in this spec is exact in 64 bit integers and in double precision floats (JS numbers). Implementations MUST compute products and sums such as `x + w` in 64 bits.
 - Multi byte integers are big endian, the CRC included.
 - Bits are taken MSB first from each byte.
 - Coordinates are `(x, y)` in modules, origin at the top left module, x to the right, y down.
@@ -56,7 +56,7 @@ pal  palette block of 2×2 swatches
 t    timing track
 c    corner alignment pattern at (W-7, H-7)
 a    alignment pattern (5×5), on a grid of about 32 modules
-N    header length in bytes, 12 + 16 per hole
+N    header length in bytes, 20 + 32 per hole
 ```
 
 ## 4. Geometry
@@ -194,7 +194,7 @@ P8 needs near white illumination.
 
 The header carries everything a reader needs to locate the data modules.
 
-Part A, 6 bytes:
+Part A, 10 bytes:
 
 | byte | bits | field |
 |---|---|---|
@@ -203,14 +203,14 @@ Part A, 6 bytes:
 | 1 | 5..4 | palette: `00` P2, `01` P3, `10` P8, `11` reserved |
 | 1 | 3..2 | ECC level: `00` E12, `01` E25, `10` E38, `11` E50 |
 | 1 | 1..0 | hole count `nh`, 0..3 |
-| 2..3 | | W |
-| 4..5 | | H |
+| 2..5 | | W, u32 |
+| 6..9 | | H, u32 |
 
-Part A is followed by 6 Reed-Solomon parity bytes over part A (section 7.3), 12 bytes in total.
+Part A is followed by 10 Reed-Solomon parity bytes over part A (section 7.3), 20 bytes in total.
 
-If `nh > 0`, part B follows: `nh` hole records of 8 bytes each (`hx`, `hy`, `hw`, `hh` as u16), then `8*nh` RS parity bytes over the hole records.
+If `nh > 0`, part B follows: `nh` hole records of 16 bytes each (`hx`, `hy`, `hw`, `hh` as u32), then `16*nh` RS parity bytes over the hole records.
 
-The `N = 12 + 16*nh` header bytes are XORed with scrambler output bytes 0 to `N-1` (section 7.5), so a uniform band never decodes as a valid header.
+The `N = 20 + 32*nh` header bytes are XORed with scrambler output bytes 0 to `N-1` (section 7.5), so a uniform band never decodes as a valid header.
 Both bands carry the same `N` bytes.
 
 Readers MUST reject a header with an unknown version, a reserved ECC family or palette, `W` or `H` below the minimum of section 4.3, or holes that break section 4.5.
@@ -224,8 +224,8 @@ Encoding runs in this order: content stream (7.1), split into blocks (7.2), Reed
 | field | size | meaning |
 |---|---|---|
 | content byte | 1 | bits 7..6 codec, bits 5..4 kind, bits 3..0 zero |
-| encoded length | 1..5 | payload length as encoded, unsigned LEB128, minimal |
-| decoded length | 1..5 | payload length after decoding, unsigned LEB128, minimal |
+| encoded length | 1..8 | payload length as encoded, unsigned LEB128, minimal |
+| decoded length | 1..8 | payload length after decoding, unsigned LEB128, minimal |
 | payload | encoded length | the payload, encoded with the codec |
 | CRC | 4 | CRC-32 (as zlib `crc32`) of the decoded payload |
 | padding | rest | `0x00` up to the data capacity `K` |
@@ -341,7 +341,8 @@ If band A and band B decode to different valid headers, a reader MAY try both; t
 - Creator tools SHOULD take holes as fractions of the symbol size, so they scale with it.
 - A symbol for photos SHOULD match the sensor aspect ratio (4:3); screens and projectors suit 16:9.
 - E25 is a sensible default. E12 suits screens and clean print, E38 and E50 suit rough surfaces and outdoor use.
-- Holes cost only their area and 16 header bytes each, no parity.
+- Holes cost only their area and 32 header bytes each, no parity.
+- Symbols for machines at 1 pixel per module need a lossless image format: PNG allows 2^31 − 1 pixels per side, JPEG and lossy WebP destroy single pixel modules.
 - Screens and projectors SHOULD show the symbol at an integer number of device pixels per module, without resampling.
 - Single chip DLP projectors and PWM dimmed screens produce color bands on rolling shutter cameras; prefer 3 chip or laser projectors, and readers SHOULD expose for at least one frame period.
 
@@ -379,22 +380,22 @@ Payload bytes with codec none, by symbol size, from `tools/capacity.py --table`:
 
 | W × H | data | P2 E12 | P2 E25 | P2 E50 | P3 E25 | P8 E12 | P8 E25 | P8 E50 | E25 iid byte / P2 module errors |
 |---|---|---|---|---|---|---|---|---|---|
-| 64 × 64 | 84.6% | 369 | 315 | 207 | 477 | 1125 | 963 | 639 | 7.70% / 1.00% |
-| 177 × 177 | 95.8% | 3264 | 2799 | 1866 | 4200 | 9810 | 8415 | 5616 | 6.95% / 0.90% |
-| 256 × 192 | 96.0% | 5143 | 4399 | 2935 | 6606 | 15440 | 13221 | 8811 | 6.89% / 0.89% |
-| 800 × 600 | 97.3% | 51034 | 43674 | 29184 | 65581 | 153189 | 131173 | 87365 | 6.14% / 0.79% |
-| 1600 × 1200 | 97.5% | 204506 | 175130 | 116575 | 262764 | 613604 | 525540 | 349493 | 5.71% / 0.73% |
-| 3200 × 2400 | 97.5% | 818478 | 701006 | 466206 | 1051547 | 2455488 | 2103104 | 1398513 | 5.33% / 0.68% |
+| 64 × 64 | 82.3% | 358 | 306 | 201 | 464 | 1095 | 936 | 621 | 7.55% / 0.98% |
+| 177 × 177 | 95.4% | 3246 | 2781 | 1851 | 4185 | 9788 | 8380 | 5579 | 6.98% / 0.90% |
+| 256 × 192 | 95.7% | 5125 | 4383 | 2919 | 6603 | 15386 | 13216 | 8806 | 6.88% / 0.89% |
+| 800 × 600 | 97.3% | 51048 | 43720 | 29072 | 65554 | 153167 | 131183 | 87238 | 6.12% / 0.79% |
+| 1600 × 1200 | 97.4% | 204488 | 175112 | 116575 | 262737 | 613550 | 525486 | 349493 | 5.71% / 0.73% |
+| 3200 × 2400 | 97.5% | 818460 | 700988 | 466206 | 1051520 | 2455434 | 2103050 | 1398513 | 5.33% / 0.68% |
 
 QR version 40 (177 × 177) holds 2953 bytes at L and 2331 at M.
-At equal parity the Tessera layout holds only 0 to 1.5% more: the gains come from color, compression and size, not from the layout.
+At equal parity the Tessera layout holds within about 1% of QR: the gains come from color, compression and size, not from the layout.
 
 What one capture can hold, with a 4:3 symbol at 90% of the frame height, 3 pixels per module for P2 and 4.5 for P8:
 
 | capture | P2 symbol | P2 E25 | P8 symbol | P8 E25 |
 |---|---|---|---|---|
 | 1080p video frame | 432 × 324 | 12.7 KB | 288 × 216 | 16.8 KB |
-| 4K video frame | 864 × 648 | 50.9 KB | 576 × 432 | 67.9 KB |
+| 4K video frame | 864 × 648 | 51.0 KB | 576 × 432 | 67.8 KB |
 | 12 MP still | 1200 × 900 | 98 KB | 800 × 600 | 131 KB |
 
 These are best cases on a tripod.
@@ -431,6 +432,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 - **Why a scrambler and no masks:** one deterministic step instead of mask evaluation in every writer; compressed payloads are already random.
 - **Why block cyclic interleaving and 4×2 cells:** compact bytes limit how many bytes a blob of damage touches, and block cyclic spreads them evenly over the blocks.
 - **Why orthogonal header bands with timing:** a single straight defect must not kill both copies, and the header is read before the geometry is known.
+- **Why 32 bit dimensions:** line scan cameras read rolls of any length, and machines exchange lossless images at 1 pixel per module. The 8 extra header bytes per copy cost nothing in practice.
 - **Why no base64:** the symbol carries bytes natively; base64 adds 33%.
 - **Why brotli and not zstd:** see Appendix B. zstd also needs a frame header of about 9 bytes.
 - **Why deflate-raw at all:** browsers (`CompressionStream`), Python, Java, Swift (zlib) and Go encode and decode it natively, so a browser writer without a brotli encoder still compresses. Browsers decode brotli natively only in Safari and Firefox, so web readers bundle a brotli decoder with its 122 KB dictionary.

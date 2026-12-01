@@ -143,11 +143,11 @@ function fit(length, pal, level, aspect, hole) {
   };
   const min = T.headerLength(hole ? 1 : 0) + 21;
   const bitsPerModule = [1, 1.5, 3][pal] * (1 - (level + 1) / 8);
-  const limit = Math.min(65535, Math.max(8 * min, 2 * Math.ceil(Math.sqrt((length * 8) / bitsPerModule / aspect))));
+  const limit = Math.min(2 ** 26, Math.max(8 * min, 2 * Math.ceil(Math.sqrt((length * 8) / bitsPerModule / aspect))));
   let lo = Math.max(min, Math.ceil(min / aspect)) - 1;
   let hi = lo + 1;
   while (!at(hi)) {
-    if (hi >= limit) throw lastError ?? new Error("payload does not fit in a 65535 module symbol");
+    if (hi >= limit) throw lastError ?? new Error("payload too large for this page");
     [lo, hi] = [hi, Math.min(limit, hi * 2)];
   }
   while (hi - lo > 1) {
