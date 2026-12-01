@@ -160,7 +160,7 @@ A P2 symbol MAY be rendered inverted (light on dark); readers SHOULD accept both
 ### 5.2 P3: three levels (code 1)
 
 Levels 0 light, 1 mid, 2 dark.
-Two consecutive data modules (horizontal neighbors within a cell) carry 3 bits, by a 3 bit Gray code around the 3×3 grid of level pairs, center excluded:
+Two consecutive data modules in the order of section 4.6 (horizontal neighbors, except next to reserved modules) carry 3 bits, by a 3 bit Gray code around the 3×3 grid of level pairs, center excluded:
 
 | bits | 000 | 001 | 011 | 010 | 110 | 111 | 101 | 100 |
 |---|---|---|---|---|---|---|---|---|

@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tessera writer</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f6f4; --panel: #fff; --text: #1c1c1c; --muted: #6b6b6b; --line: #deded9; --accent: #2457c5; --error: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161616; --panel: #202020; --text: #ececec; --muted: #9a9a9a; --line: #353535; --accent: #7aa2ff; --error: #ff8a80; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  main { display: grid; grid-template-columns: minmax(280px, 340px) 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  fieldset { border: 0; border-top: 1px solid var(--line); margin: 12px 0 0; padding: 10px 0 0; }
+  legend { font-weight: 600; padding: 0 4px 0 0; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0; }
+  label.check { justify-content: flex-start; }
+  textarea { width: 100%; min-height: 120px; font: 13px/1.4 ui-monospace, monospace; resize: vertical; }
+  input[type=number] { width: 5.5em; }
+  select, input[type=text] { width: 9em; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  #error { color: var(--error); white-space: pre-wrap; }
+  #out { overflow: auto; background: repeating-conic-gradient(var(--line) 0 25%, transparent 0 50%) 0 0 / 16px 16px; border-radius: 6px; padding: 8px; text-align: center; }
+  canvas { max-width: 100%; height: auto; image-rendering: pixelated; vertical-align: middle; }
+  table { border-collapse: collapse; margin-top: 10px; width: 100%; }
+  td { padding: 3px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+  td:first-child { color: var(--muted); width: 9em; }
+  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--accent); color: #fff; cursor: pointer; }
+  button.plain { background: none; color: var(--text); padding: 2px 8px; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<h1>Tessera writer <span class="muted">SPEC.md v0.2 draft</span></h1>
+<main>
+  <section>
+    <textarea id="text" spellcheck="false">Tessera is an open 2D matrix symbology with no size limit. The limit is the resolution of the camera sensor.</textarea>
+    <label>or a file <input type="file" id="file"></label>
+    <div id="fileinfo" class="muted" hidden><span></span> <button class="plain" id="clearfile">clear</button></div>
+
+    <fieldset><legend>Symbol</legend>
+      <label>Palette <select id="pal"><option value="0">P2 two levels</option><option value="1">P3 three levels</option><option value="2">P8 eight colors</option></select></label>
+      <label id="inkrow">Ink color <input type="color" id="ink" value="#000000"></label>
+      <label>Error correction <select id="level"><option value="0">E12, 1/8 parity</option><option value="1" selected>E25, 1/4 parity</option><option value="2">E38, 3/8 parity</option><option value="3">E50, 1/2 parity</option></select></label>
+      <label class="check"><input type="checkbox" id="boost" checked> raise the level while it fits the same size</label>
+      <label>Aspect ratio W:H <input type="text" id="aspect" value="4:3" list="aspects"></label>
+      <datalist id="aspects"><option value="1:1"><option value="4:3"><option value="3:4"><option value="16:9"><option value="9:16"><option value="2:1"><option value="4:1"><option value="1:4"></datalist>
+    </fieldset>
+
+    <fieldset><legend><label class="check"><input type="checkbox" id="hole"> Hole for a logo</label></legend>
+      <div class="row">
+        <label>width % <input type="number" id="hw" value="24" min="1" max="50"></label>
+        <label>height % <input type="number" id="hh" value="24" min="1" max="50"></label>
+        <label>center x % <input type="number" id="hx" value="50" min="0" max="100"></label>
+        <label>center y % <input type="number" id="hy" value="50" min="0" max="100"></label>
+      </div>
+      <label>Logo image <input type="file" id="logo" accept="image/*"></label>
+    </fieldset>
+
+    <fieldset><legend>Image</legend>
+      <label>Pixels per module <input type="number" id="px" value="4" min="1" max="64"></label>
+      <label>Quiet zone, modules <input type="number" id="quiet" value="4" min="2" max="32"></label>
+    </fieldset>
+  </section>
+
+  <section>
+    <div class="bar"><button id="download">Download PNG</button><span id="status" class="muted"></span></div>
+    <div id="error"></div>
+    <div id="out"><canvas id="canvas" width="1" height="1"></canvas></div>
+    <table id="stats"></table>
+  </section>
+</main>
+
+<script type="module">
+import * as T from "./tessera.js";
+
+const $ = (id) => document.getElementById(id);
+const P8 = ["#ffffff", "#ffff00", "#ff00ff", "#ff0000", "#00ffff", "#00ff00", "#0000ff", "#000000"];
+const MAX_SIDE = 16384; // browser canvas limit
+let file = null;
+let logo = null;
+let current = null;
+
+const brotli = (() => {
+  try {
+    new CompressionStream("brotli");
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+function payload() {
+  if (!file) return { kind: 1, decoded: new TextEncoder().encode($("text").value), label: "UTF-8 text" };
+  const type = file.type;
+  if (type && type.length < 256 && /^[\x21-\x7e]+$/.test(type)) {
+    const decoded = new Uint8Array(1 + type.length + file.bytes.length);
+    decoded[0] = type.length;
+    decoded.set(new TextEncoder().encode(type), 1);
+    decoded.set(file.bytes, 1 + type.length);
+    return { kind: 2, decoded, label: `typed, ${type}` };
+  }
+  return { kind: 0, decoded: file.bytes, label: "binary" };
+}
+
+function parseAspect(s) {
+  const [a, b] = s.split(":").map(Number);
+  if (!(a > 0 && b > 0)) throw new Error("aspect ratio must look like 4:3");
+  return a / b;
+}
+
+function holeSpec() {
+  if (!$("hole").checked) return null;
+  const [w, h, x, y] = ["hw", "hh", "hx", "hy"].map((id) => Number($(id).value) / 100);
+  if (!(w > 0 && h > 0) || w * h > 0.25) throw new Error("hole width % × height % must stay within a quarter of the symbol");
+  if (x - w / 2 < 0.02 || x + w / 2 > 0.98 || y - h / 2 < 0.02 || y + h / 2 > 0.98) throw new Error("hole must stay inside the symbol, away from the edges");
+  return { w, h, x, y };
+}
+
+function holesFor(W, H, hole) {
+  if (!hole) return [];
+  const hw = Math.max(1, Math.round(W * hole.w));
+  const hh = Math.max(1, Math.round(H * hole.h));
+  return [[Math.round(W * hole.x - hw / 2), Math.round(H * hole.y - hh / 2), hw, hh]];
+}
+
+// Smallest H (W follows from the aspect ratio) whose capacity fits the content stream (SPEC 9).
+function fit(length, pal, level, aspect, hole) {
+  let lastError = null;
+  const at = (H) => {
+    const W = Math.round(H * aspect);
+    const holes = holesFor(W, H, hole);
+    try {
+      const L = T.layout(W, H, holes);
+      return T.dataCapacity(L.M, pal, level) >= length ? { W, H, holes, M: L.M } : null;
+    } catch (e) {
+      lastError = e;
+      return null;
+    }
+  };
+  const min = T.headerLength(hole ? 1 : 0) + 21;
+  const bitsPerModule = [1, 1.5, 3][pal] * (1 - (level + 1) / 8);
+  const limit = Math.min(65535, Math.max(8 * min, 2 * Math.ceil(Math.sqrt((length * 8) / bitsPerModule / aspect))));
+  let lo = Math.max(min, Math.ceil(min / aspect)) - 1;
+  let hi = lo + 1;
+  while (!at(hi)) {
+    if (hi >= limit) throw lastError ?? new Error("payload does not fit in a 65535 module symbol");
+    [lo, hi] = [hi, Math.min(limit, hi * 2)];
+  }
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (at(mid)) hi = mid;
+    else lo = mid;
+  }
+  return at(hi);
+}
+
+function colors(pal) {
+  const ink = $("ink").value;
+  if (pal === 2) return P8;
+  if (pal === 0) return ["#ffffff", ink];
+  const mid = ink.slice(1).match(/../g).map((h) => Math.round((parseInt(h, 16) + 255) / 2).toString(16).padStart(2, "0"));
+  return ["#ffffff", `#${mid.join("")}`, ink];
+}
+
+function render(sym) {
+  const { W, H, grid, kind, pal } = sym;
+  const quiet = Math.max(2, Number($("quiet").value) || 4);
+  let px = Math.max(1, Number($("px").value) || 4);
+  px = Math.min(px, Math.floor(MAX_SIDE / (Math.max(W, H) + 2 * quiet)));
+  if (px < 1) throw new Error("symbol too large for a browser canvas");
+
+  const rgb = colors(pal).map((c) => c.slice(1).match(/../g).map((h) => parseInt(h, 16)));
+  const off = new OffscreenCanvas(W, H);
+  const img = new ImageData(W, H);
+  const pixels = new Uint32Array(img.data.buffer); // RGBA bytes read as little endian u32
+  const packed = rgb.map(([r, g, b]) => ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0);
+  for (let i = 0; i < W * H; i++) pixels[i] = kind[i] === 2 ? 0xffffffff : packed[grid[i]];
+  off.getContext("2d").putImageData(img, 0, 0);
+
+  const canvas = $("canvas");
+  canvas.width = (W + 2 * quiet) * px;
+  canvas.height = (H + 2 * quiet) * px;
+  canvas.style.width = `${Math.max(canvas.width, Math.min(560, 4 * canvas.width))}px`; // preview only, the PNG keeps px
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(off, quiet * px, quiet * px, W * px, H * px);
+  if (logo)
+    for (const [x, y, w, h] of sym.holes) {
+      const [bx, by, bw, bh] = [(x + quiet + 1) * px, (y + quiet + 1) * px, (w - 2) * px, (h - 2) * px];
+      if (bw <= 0 || bh <= 0) continue;
+      const scale = Math.min(bw / logo.width, bh / logo.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(logo, bx + (bw - logo.width * scale) / 2, by + (bh - logo.height * scale) / 2, logo.width * scale, logo.height * scale);
+    }
+  return px;
+}
+
+const fmt = (n) => n.toLocaleString("en-US");
+
+async function build() {
+  $("error").textContent = "";
+  $("status").textContent = "working…";
+  $("inkrow").hidden = $("pal").value === "2";
+  try {
+    const pal = Number($("pal").value);
+    const want = Number($("level").value);
+    const { kind, decoded, label } = payload();
+    const tried = [[0, decoded], [1, await T.compress(decoded, 1)]];
+    if (brotli) tried.push([2, await T.compress(decoded, 2)]);
+    const [codec, encoded] = tried.reduce((a, b) => (b[1].length < a[1].length ? b : a));
+    const stream = T.contentStream({ codec, kind, encoded, decoded });
+    const hole = holeSpec();
+    const f = fit(stream.length, pal, want, parseAspect($("aspect").value), hole);
+    let level = want;
+    if ($("boost").checked) while (level < 3 && T.dataCapacity(f.M, pal, level + 1) >= stream.length) level++;
+    const sym = { ...T.encode({ stream, W: f.W, H: f.H, pal, level, holes: f.holes }), holes: f.holes };
+    const px = render(sym);
+    const check = await T.decodeGrid(sym.grid, sym.W, sym.H).then(
+      (out) => (out.decoded.length === decoded.length && out.decoded.every((v, i) => v === decoded[i]) ? "ok" : "MISMATCH"),
+      (e) => `FAILED: ${e.message}`,
+    );
+    current = sym;
+    const rows = [
+      ["Payload", `${fmt(decoded.length)} bytes, ${label}`],
+      ["Codecs", tried.map(([c, e]) => `${T.CODECS[c]} ${fmt(e.length)}`).join(" · ") + (brotli ? "" : " · brotli not in this browser") + ` → ${T.CODECS[codec]}`],
+      ["Content stream", `${fmt(stream.length)} bytes`],
+      ["Symbol", `${fmt(sym.W)} × ${fmt(sym.H)} modules, ${["P2", "P3", "P8"][pal]}, ${T.LEVELS[level]}${level > want ? ` (raised from ${T.LEVELS[want]})` : ""}`],
+      ["Capacity", `${fmt(sym.K)} bytes, ${((100 * stream.length) / sym.K).toFixed(1)}% used, ${fmt(sym.B)} RS block${sym.B > 1 ? "s" : ""}`],
+      ["Data modules", `${fmt(sym.M)}, ${((100 * sym.M) / (sym.W * sym.H)).toFixed(1)}% of the area`],
+      ["Holes", f.holes.length ? f.holes.map((h) => `x ${h[0]} y ${h[1]} w ${h[2]} h ${h[3]}`).join("; ") : "none"],
+      ["Image", `${fmt($("canvas").width)} × ${fmt($("canvas").height)} px, ${px} px per module`],
+      ["Round trip", check],
+    ];
+    $("stats").replaceChildren(...rows.map(([k, v]) => {
+      const tr = document.createElement("tr");
+      tr.append(...[k, v].map((t) => Object.assign(document.createElement("td"), { textContent: t })));
+      return tr;
+    }));
+    $("status").textContent = "";
+  } catch (e) {
+    current = null;
+    $("status").textContent = "";
+    $("error").textContent = e.message;
+  }
+}
+
+let timer;
+const schedule = () => {
+  clearTimeout(timer);
+  timer = setTimeout(build, 150);
+};
+document.querySelectorAll("input:not([type=file]), select, textarea").forEach((el) => el.addEventListener("input", schedule));
+
+$("file").addEventListener("change", async () => {
+  const f = $("file").files[0];
+  file = f ? { bytes: new Uint8Array(await f.arrayBuffer()), type: f.type } : null;
+  $("fileinfo").hidden = !f;
+  if (f) $("fileinfo").firstElementChild.textContent = `${f.name}, ${fmt(f.size)} bytes`;
+  schedule();
+});
+$("clearfile").addEventListener("click", () => {
+  $("file").value = "";
+  $("file").dispatchEvent(new Event("change"));
+});
+$("logo").addEventListener("change", async () => {
+  const f = $("logo").files[0];
+  logo = f ? await createImageBitmap(f) : null;
+  if (logo) $("hole").checked = true;
+  schedule();
+});
+$("download").addEventListener("click", () => {
+  if (!current) return;
+  $("canvas").toBlob((blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `tessera-${current.W}x${current.H}-${["P2", "P3", "P8"][current.pal]}-${T.LEVELS[current.level]}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+});
+build();
+</script>
+</body>
+</html>
