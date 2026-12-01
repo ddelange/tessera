@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["numpy"]
+# dependencies = ["brotli>=1.2", "numpy"]  # brotli only because python/tessera.py imports it
 # ///
 """Reed-Solomon (SPEC 7.2 to 7.6) against a QC LDPC code with soft min-sum decoding, on P2 symbols (SPEC open question 1).
 
@@ -15,8 +15,9 @@ Metric: the highest module error rate at which the whole symbol decodes in at le
 RS hard     2e <= p per block, blob bytes count as errors. Exact over the noise: per block cost distributions.
 RS erasures bytes whose least confident bit has |y| < tau, and blob bytes, are erasures; 2e + s <= p; best tau per sigma.
             Blob placements: RS_TRIALS random ones per share, averaged.
-LDPC        regular (3, nb) QC code, 3 x nb circulants, no 4-cycles, codewords of at most NMAX bits filling the symbol,
-            bit level block cyclic interleaving (SPEC 7.4 on bits), layered normalized min-sum, ITERS iterations, syndrome stop.
+LDPC        the SPEC 7.3.1 code (check layers from python/tessera.py) on the SPEC 7.2 codeword split with shortening,
+            bit level block cyclic interleaving (SPEC 7.4), layered normalized min sum as in the reference, ITERS iterations,
+            per codeword syndrome stop, shortened bits certain. Symbols under 4096 data bits are Reed-Solomon by the spec.
             Monte Carlo symbol trials with the all zero codeword (symmetric channel and decoder), N per sigma step:
             a step passes when at most N/100 symbols fail. Coarse search with one wave of trials, then N per step.
 LDPC blind  as LDPC, but blob modules read as random bits at full confidence: the reader does not flag them.
@@ -26,6 +27,7 @@ Limits      channel capacity with the blob share erased: soft (BIAWGN) and hard 
 import argparse
 import math
 import os
+import sys
 from functools import lru_cache
 from multiprocessing import Pool
 
@@ -34,14 +36,16 @@ import numpy as np
 import burst_sim  # module_order, cyclic; tools/ is on sys.path as the script directory
 import capacity
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python"))
+import tessera  # noqa: E402  SPEC 7.3.1 reference: ldpc_layers, ldpc_codewords, SURE
+
 LEVELS = ("E6", "E12", "E25", "E50")
 SHARES = (0.0, 0.02, 0.05)
 DISCS = 3
 RS_TRIALS = 1000
 TAUS = np.r_[1e-9, np.geomspace(0.005, 1, 31)]  # erasure thresholds on |y|; 1e-9 erases only blob bytes
-NMAX = 8192
 ITERS = 50
-ALPHA = 0.8  # min-sum normalization; 0.8 to 0.85 was best at every level on a 0.75..0.95 grid
+ALPHA = 0.8  # min sum normalization, as in the references; 0.8 to 0.85 was best on a 0.75..0.95 grid
 SIGMA_MIN = 0.2345  # module error rate 1e-5: below it a contestant counts as failing
 
 
@@ -147,27 +151,10 @@ def rs_threshold(n, s, e, level, erasures):
 
 @lru_cache(None)
 def ldpc(W, H, level):
-    """Codewords per symbol, and per row block the codeword bit index of each (column block, check) of a 3 x nb QC code."""
+    """SPEC 7.2 codewords of the symbol as (n, Z, s, k), and the SPEC 7.3.1 check layers of each lifting size Z."""
     _, T = geometry(W, H)
-    nb = 48 >> LEVELS.index(level)  # parity 3 / nb = 2^level / 16
-    count = -(-T // NMAX)
-    Z = T // (nb * count)
-    rng = np.random.default_rng([nb, Z])  # reproducible table for each (nb, Z)
-    s = np.zeros((3, nb), np.int64)  # row block 0 keeps shift 0, which loses no generality
-    used = [set(), set(), set()]  # shift differences of row block pairs (0,1), (0,2), (1,2): repeats make 4-cycles
-    for j in range(nb):
-        for _ in range(10000):
-            a, b = rng.integers(0, Z, 2)
-            d = (a, b, (a - b) % Z)
-            if all(x not in u for x, u in zip(d, used)):
-                break
-        else:
-            raise RuntimeError(f"no 4-cycle free shifts for nb={nb} Z={Z}")
-        s[1:, j] = a, b
-        for x, u in zip(d, used):
-            u.add(x)
-    # ponytail: girth 6 only, a 6 and 8 cycle search in the lifting lowers the error floor if it shows up
-    return count, [np.arange(nb)[:, None] * Z + (np.arange(Z)[None, :] + s[r][:, None]) % Z for r in range(3)]
+    nb, cws = capacity.NB[level], capacity.ldpc_codewords(T, level)
+    return nb, cws, {Z: tessera.ldpc_layers(nb, Z) for _, Z, _, _ in cws}
 
 
 def decode(y, layers, alpha, iters=ITERS):
@@ -206,23 +193,31 @@ def decode(y, layers, alpha, iters=ITERS):
 def ldpc_task(args):
     """Number of failed symbols among `trials` symbol trials; blind blobs read as random bits at full confidence."""
     W, H, level, share, blind, sigma, seed, trials = args
-    count, layers = ldpc(W, H, level)
-    n = layers[0].size
+    nb, cws, layers = ldpc(W, H, level)
+    B = len(cws)
+    _, Z, s, k = (np.array(v) for v in zip(*cws))
     rng = np.random.default_rng(seed)
-    y = 1 + sigma * rng.standard_normal((n, trials, count), np.float32)  # all zero codeword sent as +1
-    for t in range(trials):
-        m = blob(W, H, share, rng)
-        m = m[m < count * n]
-        # bit j of codeword i is data module j * count + i
-        y[m // count, t, m % count] = rng.choice(np.float32([-1, 1]), len(m)) if blind else 0
-    ok = decode(y.reshape(n, -1), layers, ALPHA)
-    return int((~ok.reshape(trials, count).all(1)).sum())
+    blobs = [blob(W, H, share, rng) for _ in range(trials)]
+    ok = np.zeros((trials, B), bool)
+    for z, lay in layers.items():
+        cols = np.flatnonzero(Z == z)
+        col = np.zeros(B, np.int64)
+        col[cols] = np.arange(len(cols))
+        y = 1 + sigma * rng.standard_normal((nb * z, trials, len(cols)), np.float32)  # frames, all zero codeword as +1
+        for c, i in enumerate(cols):
+            y[k[i]:k[i] + s[i], :, c] = tessera.SURE  # shortened bits are known zeros
+        for t, m in enumerate(blobs):
+            i, j = m % B, m // B  # 7.4: data bit m is transmitted bit j of codeword i
+            i, j = i[Z[i] == z], j[Z[i] == z]
+            f = np.where(j < k[i], j, j + s[i])  # its frame bit: information, or parity after the shortened bits
+            y[f, t, col[i]] = rng.choice(np.float32([-1, 1]), len(f)) if blind else 0
+        ok[:, cols] = decode(y.reshape(nb * z, -1), lay, ALPHA).reshape(trials, len(cols))
+    return int((~ok.all(1)).sum())
 
 
 def plan(W, H, trials, workers):
     """Symbol trials per task, waves of `workers` tasks, and the trials that run per sigma step."""
-    count, layers = ldpc(W, H, "E25")
-    per = max(1, 400_000 // (count * layers[0].size))
+    per = max(1, 400_000 // geometry(W, H)[1])
     waves = -(-trials // (per * workers))
     return per, waves, per * waves * workers
 
@@ -270,6 +265,8 @@ def limits(rate, share):
 
 
 def cell(sigma):
+    if sigma is None:
+        return "n/a".rjust(15)
     return "fails".rjust(15) if sigma <= SIGMA_MIN * 1.001 else f"{pm(sigma):7.3%} ({sigma:.3f})"
 
 
@@ -287,11 +284,18 @@ def main():
             _, T = geometry(W, H)
             C = T // 8
             nrs = [b for b, _ in capacity.blocks(C, "E25")]
-            count, layers = ldpc(W, H, "E25")
-            print(f"\n{W}x{H}: {T} data modules, RS {len(nrs)} blocks of {min(nrs)}..{max(nrs)} bytes, "
-                  f"LDPC {count} codewords of {layers[0].size} bits ({T - count * layers[0].size} modules unused)")
-            total = plan(W, H, a.trials, a.workers)[2]
-            print(f"LDPC: {total} symbol trials per sigma step, pass at <= {total // 100} failed symbols")
+            print(f"\n{W}x{H}: {T} data modules, RS {len(nrs)} blocks of {min(nrs)}..{max(nrs)} bytes")
+            use_ldpc = T >= capacity.LDPC_MIN_BITS
+            if use_ldpc:
+                cws = {lvl: ldpc(W, H, lvl)[1] for lvl in LEVELS}
+                ns = [c[0] for c in cws["E25"]]
+                zs = ", ".join(f"{lvl} Z {'/'.join(map(str, sorted({c[1] for c in cw})))} s {min(c[2] for c in cw)}..{max(c[2] for c in cw)}"
+                               for lvl, cw in cws.items())
+                total = plan(W, H, a.trials, a.workers)[2]
+                print(f"LDPC: {len(ns)} codewords of {min(ns)}..{max(ns)} bits, {zs}")
+                print(f"LDPC: {total} symbol trials per sigma step, pass at <= {total // 100} failed symbols")
+            else:
+                print("LDPC: n/a, SPEC 7.2 uses Reed-Solomon below 4096 data bits")
             print("blob  level |        RS hard | RS erasures, tau       |     LDPC blind |           LDPC | LDPC/RSe |     soft limit |     hard limit")
             tol = {}
             for share in SHARES:
@@ -301,15 +305,18 @@ def main():
                     soft, hard = limits(1 - frac, share)
                     rh, _ = rs_threshold(n, s, e, level, False)
                     re, tau = rs_threshold(n, s, e, level, True)
-                    ld = ldpc_threshold(pool, a.workers, W, H, level, share, False, a.trials, soft)
-                    lb = ldpc_threshold(pool, a.workers, W, H, level, share, True, a.trials, soft) if share else ld
-                    tol[share, level] = pm(re), pm(ld)
+                    ld = lb = None
+                    if use_ldpc:
+                        ld = ldpc_threshold(pool, a.workers, W, H, level, share, False, a.trials, soft)
+                        lb = ldpc_threshold(pool, a.workers, W, H, level, share, True, a.trials, soft) if share else ld
+                        tol[share, level] = pm(re), pm(ld)
                     alive = re > SIGMA_MIN * 1.001
-                    gain = f"{pm(ld) / pm(re):7.2f}x" if alive else "      - "
+                    gain = f"{pm(ld) / pm(re):7.2f}x" if alive and use_ldpc else "      - "
                     tau = f"{tau:5.3f}" if alive else "    -"
                     print(f"{share:4.0%}  {level:5s} | {cell(rh)} | {cell(re)} {tau} | {cell(lb)} | {cell(ld)} | {gain} | {cell(soft)} | {cell(hard)}", flush=True)
-            print("LDPC parity for the tolerance of RS with erasures (log-log interpolation between the LDPC levels that decode):")
-            for share in SHARES:
+            if use_ldpc:
+                print("LDPC parity for the tolerance of RS with erasures (log-log interpolation between the LDPC levels that decode):")
+            for share in SHARES if use_ldpc else ():
                 ok = [i for i, lvl in enumerate(LEVELS) if tol[share, lvl][1] > pm(SIGMA_MIN) * 1.01]
                 lp = np.log([tol[share, LEVELS[i]][1] for i in ok])
                 fr = [2**i / 16 for i in ok]
@@ -329,12 +336,26 @@ def selftest():
     s = e = np.zeros((1, len(n)), np.int64)
     sigma, _ = rs_threshold(n, s, e, "E25", False)
     assert abs((1 - (1 - pm(sigma)) ** 8) / capacity.iid_tolerance(1937, "E25") - 1) < 0.01
-    # LDPC at E50: noiseless with a third of the bits erased decodes, noise beyond the soft limit does not
-    _, layers = ldpc(128, 128, "E50")
-    y = np.ones((layers[0].size, 4), np.float32)
-    y[np.random.default_rng(0).random(y.shape) < 1 / 3] = 0
-    assert decode(y, layers, ALPHA).all()
-    assert not decode(1 + 1.1 * np.random.default_rng(0).standard_normal(y.shape), layers, ALPHA).any()
+    # LDPC at E50: the reference encoder's frames meet every check of the layers used here
+    rng = np.random.default_rng(0)
+    nb, cws, layers = ldpc(128, 128, "E50")
+    n, Z, s, k = cws[0]
+    x = tessera.ldpc_codewords(rng.integers(0, 2, (4, k), np.uint8), n, nb)
+    f = np.zeros((nb * Z, 4), np.uint8)
+    f[:k], f[k + s:] = x[:, :k].T, x[:, k:].T
+    assert not any(np.logical_xor.reduce(f[idx], 0).any() for idx in layers[Z])
+    # noiseless with a third of the bits erased decodes, noise beyond the soft limit does not
+    y = np.ones((nb * Z, 4), np.float32)
+    y[rng.random(y.shape) < 1 / 3] = 0
+    y[k:k + s] = tessera.SURE
+    assert decode(y, layers[Z], ALPHA).all()
+    y[:k] += 1.1 * rng.standard_normal((k, 4))
+    y[k + s:] += 1.1 * rng.standard_normal((nb * Z - k - s, 4))
+    assert not decode(y, layers[Z], ALPHA).any()
+    # the decoder here only adds a per codeword early stop: same decisions as the reference decoder in the waterfall
+    y = 1 + 0.86 * rng.standard_normal((nb * Z, 8)).astype(np.float32)
+    y[k:k + s] = tessera.SURE
+    assert (decode(y, layers[Z], ALPHA) == ~tessera.ldpc_decode(y, nb, Z)[0].any(0)).all()
 
 
 if __name__ == "__main__":
