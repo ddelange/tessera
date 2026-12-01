@@ -207,7 +207,7 @@ async function build() {
     const pal = Number($("pal").value);
     const want = Number($("level").value);
     const { kind, decoded, label } = payload();
-    const tried = await Promise.all([0, 1, 2].map(async (c) => [c, await T.compress(decoded, c)]));
+    const tried = await Promise.all([0, 1].map(async (c) => [c, await T.compress(decoded, c)]));
     const [codec, encoded] = tried.reduce((a, b) => (b[1].length < a[1].length ? b : a));
     const stream = T.contentStream({ codec, kind, encoded, decoded });
     const hole = holeSpec();
