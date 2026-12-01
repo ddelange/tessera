@@ -5,13 +5,15 @@ An open 2D matrix symbology with no size limit: rectangular, 2 level, 3 level or
 Working name. Status: draft spec, no implementation yet.
 
 - [SPEC.md](SPEC.md): the draft specification.
-- [tools/capacity.py](tools/capacity.py): layout and capacity rules from the spec, as code.
+- [tools/capacity.py](tools/capacity.py): layout, capacity and random error tolerance from the spec, as code.
 - [tools/compression_bench.py](tools/compression_bench.py): codec comparison on barcode sized payloads.
 
 ## Reader story
 
 A new symbology lives or dies by its reader, not its format.
-The plan is a zero install reader: a static web page with `getUserMedia`, so a printed symbol can carry its own "scan me at" hint and nobody needs an app store.
+The plan is a zero install reader: a static web page.
+It scans live with `getUserMedia` (1080p to 4K video frames) and takes full resolution stills through `<input type="file" accept="image/*" capture>`.
+A writer can put a small QR code with the reader URL into a hole, so any phone camera finds the reader.
 
 ## Implementation plan
 

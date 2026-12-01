@@ -1,7 +1,7 @@
-# Tessera symbology, draft v0.1
+# Tessera symbology, draft v0.2
 
 Status: brainstorm draft, not frozen.
-"Tessera" is a working name (see [Open questions](#13-open-questions-and-decision-gates)).
+"Tessera" is a working name (see [open questions](#13-open-questions-and-decision-gates)).
 
 ## 1. Scope
 
@@ -10,129 +10,157 @@ The symbol size has no practical limit: the capturing camera sensor is the limit
 
 Goals:
 
-- Rectangular symbols of any size from 29×18 up to 65535×65535 modules.
+- Rectangular symbols of any size from 33×33 up to 65535×65535 modules.
 - Three palettes: 2 levels (1 bit per module), 3 levels (1.5 bits), 8 colors (3 bits).
-- Configurable error correction from 12.5% to 50% parity, never more than 2× the raw area.
+- Error correction from 12.5% to 50% parity, never more than 2× the raw area.
 - Built in payload compression.
 - Declared holes for logos or text, which cost no error correction.
-- A spec small enough to implement from scratch in any language with its standard library plus a brotli decoder.
+- A spec small enough to implement from scratch in any language with a deflate and a brotli library.
 
 Non goals:
 
 - Competing with QR Code for short URLs. QR wins there by being in every phone camera.
-- Multi frame (animated) transfer. See [open questions](#13-open-questions-and-decision-gates).
+- Multi frame and multi capture transfer in v1. See [open questions](#13-open-questions-and-decision-gates).
 
 ## 2. Conventions
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in RFC 2119.
 
 - All arithmetic is on non negative integers. `a / b` is floor division. `ceil(a / b)` is `(a + b - 1) / b`.
-- Multi byte integers are big endian.
+- Every value in this spec fits in a signed 32 bit integer. Implementations MUST compute `x + w` style sums in at least 32 bits.
+- Multi byte integers are big endian, the CRC included.
 - Bits are taken MSB first from each byte.
 - Coordinates are `(x, y)` in modules, origin at the top left module, x to the right, y down.
 - A rectangle `[x0, x1] × [y0, y1]` includes both ends.
 - `W` and `H` are the symbol width and height in modules, excluding the quiet zone.
+- `N` is the header length in bytes and `nh` the hole count (section 6).
 
 ## 3. Symbol overview
 
 ```
-x: 0     8          8+N  8+N+1                W-8    W-1
-   +-----+------------+--+  . . . . . . . . . +-----+
-   |  F  |   header   |P |   data             |  F  |   rows 0..7
-   +-----+------------+--+         a          +-----+
-   |                                                 |
-   |   a           a            a            a       |
-   |                +----------+                     |
-   |   a           a|   hole   |a            a       |
-   |                +----------+                     |
-   +-----+------------+--+                           |
-   |  F  |   header   |P |   data         a          |   rows H-8..H-1
-   +-----+------------+--+---------------------------+
+x: 0     8           8+N  +4                   W-9 W-8   W-1
+   +-----+------------+----+  . . . . . . . . . .+-+-----+
+   |  F  |  header A  |pal |   data              |t|  F  |   rows 0..7
+   +-----+------------+----+                     | +-----+
+         | timing row 8    |      a              |t|hdr B|   rows 8..8+N-1
+   |                                             |t|  pal|   rows 8+N..8+N+3
+   |   a          a  +----------+  a             +-+-----+
+   |                 |   hole   |                         |
+   |   a          a  +----------+  a          a           |
+   +-----+                                                |
+   |  F  |   data               a                 [c]     |   rows H-8..H-1
+   +-----+------------------------------------------------+
 
-F  finder pattern with separator (8×8)
-P  palette column (1×8)
-a  alignment pattern (5×5), on a grid of about 32 modules
-N  header length in bytes, 11 + 16 per hole
+F    finder pattern with separator (8×8)
+pal  palette block of 2×2 swatches
+t    timing track
+c    corner alignment pattern at (W-7, H-7)
+a    alignment pattern (5×5), on a grid of about 32 modules
+N    header length in bytes, 12 + 16 per hole
 ```
 
 ## 4. Geometry
 
 ### 4.1 Quiet zone
 
-The symbol MUST be surrounded by a light quiet zone at least 2 modules wide.
+The symbol MUST be surrounded by a quiet zone at least 2 modules wide, in palette symbol 0.
 Writers SHOULD use 4 modules.
+An inverted P2 symbol (section 5.1) inverts the quiet zone too.
 
 ### 4.2 Finder patterns
 
 Three finder patterns sit at the top left, top right and bottom left corners.
 Each is 7×7 modules: a dark 7×7 ring, a light 5×5 ring and a dark 3×3 center (ratio 1:1:3:1:1 along any center line).
-Each finder has a 1 module light separator on its two inner sides, so each corner reserves 8×8 modules:
+Each corner reserves 8×8 modules, the finder plus a light separator on its two sides that face the symbol:
 
-- top left `[0, 7] × [0, 7]`
-- top right `[W-8, W-1] × [0, 7]`
-- bottom left `[0, 7] × [H-8, H-1]`
+| corner | reserved | finder |
+|---|---|---|
+| top left | `[0, 7] × [0, 7]` | `[0, 6] × [0, 6]` |
+| top right | `[W-8, W-1] × [0, 7]` | `[W-7, W-1] × [0, 6]` |
+| bottom left | `[0, 7] × [H-8, H-1]` | `[0, 6] × [H-7, H-1]` |
 
-### 4.3 Header bands and palette columns
+### 4.3 Header bands
 
-Let `h` be the hole count and `N = 11 + 16h` the header length in bytes (section 6).
-Two header bands, each 8 rows high and `N + 1` columns wide, sit to the right of the left finders:
+The two header copies are orthogonal, so no straight line defect (a dead print nozzle, a crease, a rolling shutter band) can destroy both, and they sit at opposite top corners.
 
-- band A `[8, 8+N] × [0, 7]`
-- band B `[8, 8+N] × [H-8, H-1]`
+Band A, horizontal, reserves `[8, N+11] × [0, 8]`:
 
-Column `8 + i` for `i < N` holds header byte `i`, MSB in the band's top row, bit 1 dark.
-Column `8 + N` is the palette column: row `k` of the band (k = 0..7) shows palette symbol `k mod P`, where `P` is the palette size (section 5).
+- Column `8 + i` (`i < N`), rows 0 to 7, holds header byte `i`, MSB at row 0.
+- Columns `8+N` to `8+N+3`, rows 0 to 7, hold the palette block: swatch `k` (`k = 0..7`) is the 2×2 square at column `8 + N + 2*(k mod 2)`, row `2*(k/2)`.
+- Row 8 is the timing track: module `(x, 8)` is dark when `x` is even.
 
-The symbol MUST satisfy `W >= N + 18` and `H >= 18`.
+Band B, vertical, reserves `[W-9, W-1] × [8, N+11]`:
 
-### 4.4 Holes
+- Row `8 + i` (`i < N`), columns `W-8` to `W-1`, holds header byte `i`, MSB at column `W-8`.
+- Rows `8+N` to `8+N+3`, columns `W-8` to `W-1`, hold the palette block: swatch `k` is the 2×2 square at row `8 + N + 2*(k mod 2)`, column `W - 8 + 2*(k/2)`.
+- Column `W-9` is the timing track: module `(W-9, y)` is dark when `y` is even.
 
-A hole is a rectangle `(x, y, w, h)` with `w >= 1` and `h >= 1`, covering `[x, x+w-1] × [y, y+h-1]`.
-A symbol MAY declare up to 3 holes.
-Holes MUST lie inside the symbol and MUST NOT intersect a finder corner or a header band.
-Holes MAY overlap each other.
-The content of a hole is not part of the symbol: it MAY hold any artwork, text or a logo.
-Writers SHOULD keep a light margin of at least 1 module inside the hole edge, around the artwork.
+Header bits use palette symbol 0 for 0 and the darkest symbol for 1.
+Swatch `k` shows palette symbol `k mod size`, where size is 2, 3 or 8.
 
-### 4.5 Alignment patterns
+The symbol MUST satisfy `W >= N + 21` and `H >= N + 21`.
 
-An alignment pattern is 5×5 modules: a dark 5×5 ring, a light 3×3 ring and a dark center module.
+### 4.4 Alignment patterns
 
-Grid positions along an axis of length `L` (`L = W` for x, `L = H` for y):
+An alignment pattern is 5×5 modules centered at `(x, y)`: a dark 5×5 ring, a light 3×3 ring and a dark center.
+The four corner modules of the light ring carry the pattern's grid index `(i, j)`, dark for 1:
+
+| module | `(x-1, y-1)` | `(x+1, y-1)` | `(x-1, y+1)` | `(x+1, y+1)` |
+|---|---|---|---|---|
+| bit | bit 1 of `i mod 4` | bit 0 of `i mod 4` | bit 1 of `j mod 4` | bit 0 of `j mod 4` |
+
+The light modules on the center lines stay light, so the 1:1:1:1:1 cross section is unchanged.
+The index lets a reader detect a slip by one grid period after an occlusion or a blur gap.
+
+Grid positions along an axis of length `A` (`A = W` for x, `A = H` for y):
 
 ```
 S    = 32
-span = L - 13
+span = A - 13
 n    = max(1, (span + S/2) / S)
 c_i  = 6 + (2*i*span + n) / (2*n)      for i = 0..n
 ```
 
-This gives `c_0 = 6` and `c_n = L - 7`, the finder centers.
-For every pair `(c_i, c_j)` an alignment pattern is centered at `(x, y) = (c_i, c_j)` unless its footprint `[x-2, x+2] × [y-2, y+2]` intersects a finder corner, a header band or a hole.
-The pattern at `(W-7, H-7)` always fits and gives the fourth corner for perspective correction.
+This gives `c_0 = 6` and `c_n = A - 7`.
+
+The corner pattern centered at `(W-7, H-7)` is always present and gives the fourth corner for perspective correction.
+For every other pair `(c_i, c_j)` an alignment pattern with index `(i, j)` is centered at `(c_i, c_j)` unless its footprint `[x-2, x+2] × [y-2, y+2]` intersects a finder corner, a band, the corner pattern or a hole.
+
+### 4.5 Holes
+
+A hole is a rectangle `(hx, hy, hw, hh)` with `hw >= 1` and `hh >= 1`, covering `[hx, hx+hw-1] × [hy, hy+hh-1]`.
+
+- A symbol MAY declare up to 3 holes.
+- Holes MUST lie inside the symbol.
+- Holes MUST NOT intersect a finder corner, a band, the corner pattern or each other.
+- The holes together MUST NOT cover more than a quarter of `W × H`.
+- Hole records MUST be sorted by `hy`, then `hx`.
+
+The content of a hole is not part of the symbol: it MAY hold any artwork, text or a logo.
+Writers SHOULD keep a light margin of at least 1 module inside the hole edge, around the artwork.
 
 ### 4.6 Data modules
 
-Every module that is not in a finder corner, a header band, a hole or a placed alignment pattern is a data module.
-Data modules are ordered in raster order: by row from top to bottom, within a row from left to right.
+Every module that is not in a finder corner, a band, a hole or an alignment pattern is a data module.
+Data modules are ordered by cells of 4×2 modules, so each byte covers a compact patch:
+sort by `(y / 2, x / 4, y mod 2, x mod 4)`.
 `M` is the number of data modules.
 
 ## 5. Palettes
 
-The palette code is in the header (section 6).
 In every palette, symbol 0 is light (no ink) and the highest symbol is dark (full ink).
-Finders, separators, alignment patterns, header bands and the quiet zone use only symbol 0 and the highest symbol.
+Finders, separators, timing tracks, alignment patterns, header bytes and the quiet zone use only these two.
 
 ### 5.1 P2: two levels (code 0)
 
 1 bit per module: 0 light, 1 dark.
-Any two colors with enough luminance contrast MAY be used.
+Any two colors MAY be used whose luminance differs enough; provisional minimum: 40 in CIE L*.
 A P2 symbol MAY be rendered inverted (light on dark); readers SHOULD accept both.
 
 ### 5.2 P3: three levels (code 1)
 
 Levels 0 light, 1 mid, 2 dark.
-Two consecutive data modules carry 3 bits, by a 3 bit Gray code around the 3×3 grid of level pairs, center excluded:
+Two consecutive data modules (horizontal neighbors within a cell) carry 3 bits, by a 3 bit Gray code around the 3×3 grid of level pairs, center excluded:
 
 | bits | 000 | 001 | 011 | 010 | 110 | 111 | 101 | 100 |
 |---|---|---|---|---|---|---|---|---|
@@ -141,10 +169,11 @@ Two consecutive data modules carry 3 bits, by a 3 bit Gray code around the 3×3 
 A one level error in one module flips one bit, or lands on (1,1), which readers MUST treat as an erasure.
 If `M` is odd, the last data module is level 0.
 
-The three levels are defined by luminance, so any single hue works: one ink at 100%, 50% and 0% coverage over a uniform light substrate.
-The mid level SHOULD be near the middle of the light and dark levels in gamma encoded sRGB (a 50% tint composited in sRGB gives about 128).
+The levels are defined by measured luminance, not by ink coverage: the mid level SHOULD lie within 8 L* of the middle of the light and dark levels, and light and dark SHOULD differ by at least 60 L* (provisional values, to be set by measurement).
+Any hue with that contrast works; yellow on white does not.
+On screens, a 50% alpha composited in sRGB gives about the right mid level.
+In print a mid tint is halftoned, which costs more area than P3 gains, so printed P3 SHOULD use a solid grey spot ink.
 0% coverage shows the substrate, so P3 MUST NOT be used over a textured or non uniform background.
-In print a 50% tint is halftoned: a module SHOULD span at least 4 halftone cells (at 150 lpi, at least 0.7 mm).
 
 ### 5.3 P8: eight colors (code 2)
 
@@ -156,102 +185,112 @@ The colors are the corners of the RGB cube, so each bit maps to one camera chann
 | color | white | yellow | magenta | red | cyan | green | blue | black |
 | sRGB | FFFFFF | FFFF00 | FF00FF | FF0000 | 00FFFF | 00FF00 | 0000FF | 000000 |
 
-Every P8 color prints as a solid overprint of C, M and Y without halftoning; writers SHOULD print index 7 with K.
-Screens and projectors show P8 natively.
-P8 needs near white illumination; readers calibrate from the palette columns (section 8).
+Every P8 color prints as a solid overprint without halftoning.
+Writers SHOULD print index 7 as a CMY overprint, not K, so each channel stays a binary plane on one plate, and SHOULD turn trapping off.
+Each index also has a distinct luminance, so readers recover part of the information from luminance at full resolution when chroma is subsampled.
+P8 needs near white illumination.
 
 ## 6. Format header
 
 The header carries everything a reader needs to locate the data modules.
-It is always written in two levels (palette symbol 0 and the highest symbol), whatever the palette.
 
-Part A, 5 bytes:
+Part A, 6 bytes:
 
 | byte | bits | field |
 |---|---|---|
-| 0 | 7..6 | version, `01` for this spec |
-| 0 | 5..4 | palette: `00` P2, `01` P3, `10` P8, `11` reserved |
-| 0 | 3..2 | ECC level: `00` L, `01` M, `10` Q, `11` H |
-| 0 | 1..0 | hole count `h`, 0..3 |
-| 1..2 | | W |
-| 3..4 | | H |
+| 0 | 7..0 | version, `0x01` for this spec |
+| 1 | 7..6 | ECC family: `00` Reed-Solomon, others reserved |
+| 1 | 5..4 | palette: `00` P2, `01` P3, `10` P8, `11` reserved |
+| 1 | 3..2 | ECC level: `00` E12, `01` E25, `10` E38, `11` E50 |
+| 1 | 1..0 | hole count `nh`, 0..3 |
+| 2..3 | | W |
+| 4..5 | | H |
 
-Part A is followed by 6 Reed-Solomon parity bytes over part A (section 7.3), 11 bytes in total.
+Part A is followed by 6 Reed-Solomon parity bytes over part A (section 7.3), 12 bytes in total.
 
-If `h > 0`, part B follows: `h` hole records of 8 bytes each (`x`, `y`, `w`, `h` as u16), then `8h` RS parity bytes over the hole records.
+If `nh > 0`, part B follows: `nh` hole records of 8 bytes each (`hx`, `hy`, `hw`, `hh` as u16), then `8*nh` RS parity bytes over the hole records.
 
-The `N = 11 + 16h` header bytes are XORed with the first `N` scrambler bytes (section 7.5, restarted from its seed), so a uniform band never decodes as a valid header.
+The `N = 12 + 16*nh` header bytes are XORed with scrambler output bytes 0 to `N-1` (section 7.5), so a uniform band never decodes as a valid header.
 Both bands carry the same `N` bytes.
 
-Readers MUST reject a header with an unknown version, palette code 3, `W` or `H` below the minimum of section 4.3, or a hole that breaks section 4.4.
+Readers MUST reject a header with an unknown version, a reserved ECC family or palette, `W` or `H` below the minimum of section 4.3, or holes that break section 4.5.
 
 ## 7. Data encoding
 
-### 7.1 Content stream
+Encoding runs in this order: content stream (7.1), split into blocks (7.2), Reed-Solomon parity per block (7.3), interleave (7.4), scramble (7.5), map to modules (7.6).
 
-The content stream is the byte sequence protected by error correction:
+### 7.1 Content stream
 
 | field | size | meaning |
 |---|---|---|
 | content byte | 1 | bits 7..6 codec, bits 5..4 kind, bits 3..0 zero |
-| length | 1..10 | encoded payload length `L`, unsigned LEB128, minimal encoding |
-| payload | `L` | the payload, encoded with the codec |
+| encoded length | 1..5 | payload length as encoded, unsigned LEB128, minimal |
+| decoded length | 1..5 | payload length after decoding, unsigned LEB128, minimal |
+| payload | encoded length | the payload, encoded with the codec |
 | CRC | 4 | CRC-32 (as zlib `crc32`) of the decoded payload |
 | padding | rest | `0x00` up to the data capacity `K` |
 
 Codec: `00` none, `01` deflate-raw (RFC 1951), `10` brotli (RFC 7932), `11` reserved.
-Kind: `00` binary, `01` UTF-8 text, `10` and `11` reserved.
+Kind: `00` binary, `01` UTF-8 text, `10` typed, `11` reserved.
+A typed payload starts with one length byte and an RFC 6838 media type in ASCII (for example `image/avif`), followed by the content.
 
-Readers MUST reject reserved values and nonzero reserved bits.
-Readers MUST implement all three codecs.
+Readers:
+
+- MUST reject reserved values, nonzero reserved bits, and a content stream longer than `K`.
+- MUST implement all three codecs.
+- MUST stop decoding and reject when the output exceeds the decoded length.
+- MUST verify the CRC and MUST reject a mismatch.
+- MUST reject invalid UTF-8 for kind text, and MUST NOT strip a BOM. Writers SHOULD NOT write one.
+- MUST ignore the padding content.
+
 Brotli streams MUST NOT use the large window extension.
-Readers MUST verify the CRC and MUST reject a mismatch.
-If kind is UTF-8 text, readers MUST reject invalid UTF-8.
+The CRC covers the decoded payload on purpose: it also catches a faulty decompressor, which matters for a standard with independent implementations in many languages.
 
 ### 7.2 Capacity and blocks
 
 ```
-T  = M          for P2
-T  = (M/2) * 3  for P3
-T  = 3 * M      for P8
-C  = T / 8                     total codeword bytes
-B  = ceil(C / 255)             number of RS blocks
-n_i = C/B + (1 if i < C mod B else 0)     length of block i, i = 0..B-1
-p_i = ceil(n_i * (level + 1) / 8)          parity bytes of block i, level L=0..H=3
+T   = M          for P2
+T   = (M/2) * 3  for P3
+T   = 3 * M      for P8
+C   = T / 8                                total codeword bytes
+B   = ceil(C / 255)                        number of RS blocks
+n_i = C/B + (1 if i < C mod B else 0)      length of block i, i = 0..B-1
+p_i = ceil(n_i * (level + 1) / 8)          parity bytes of block i, level code 0..3
 k_i = n_i - p_i                            data bytes of block i
-K  = sum of k_i                            data capacity
+K   = sum of k_i                           data capacity
 ```
 
-The ECC levels give these parity fractions and correction bounds per block:
+A symbol with `K < 7` is invalid.
+The content stream, padded to `K`, is split in order: block 0 takes the first `k_0` bytes, block 1 the next `k_1`, and so on.
 
-| level | parity | errors corrected | erasures corrected |
-|---|---|---|---|
-| L | 1/8 | 6.25% | 12.5% |
-| M | 1/4 | 12.5% | 25% |
-| Q | 3/8 | 18.75% | 37.5% |
-| H | 1/2 | 25% | 50% |
+Per block, errors `e` and erasures `s` are corrected when `2e + s <= p_i`.
+A symbol fails when any block fails, so large symbols tolerate less random damage than one block:
 
-Errors `e` and erasures `s` combine as `2e + s <= p_i`.
+| level | parity | max per block, errors | max per block, erasures | iid byte errors at 1% symbol failure, 1 block / 100 / 11000 blocks |
+|---|---|---|---|---|
+| E12 | 1/8 | 6.25% | 12.5% | 3.5% / 2.3% / 1.6% |
+| E25 | 1/4 | 12.5% | 25% | 8.5% / 6.4% / 5.1% |
+| E38 | 3/8 | 18.75% | 37.5% | 13.8% / 11.1% / 9.3% |
+| E50 | 1/2 | 25% | 50% | 19.4% / 16.2% / 14.0% |
 
-The content stream is split into blocks in order: block 0 takes the first `k_0` bytes, block 1 the next `k_1`, and so on.
+`tools/capacity.py` computes the random error tolerance for any symbol.
 
 ### 7.3 Reed-Solomon
 
 The field is GF(2^8) with primitive polynomial `x^8 + x^4 + x^3 + x^2 + 1` (0x11D) and generator element α = 2.
 For `p` parity bytes the generator polynomial is `g(x) = (x - α^0)(x - α^1)...(x - α^(p-1))`.
 Codewords are systematic: the data bytes, then the remainder of `data(x) · x^p` divided by `g(x)`, highest degree first.
-This is the same code as QR Code, so existing QR Reed-Solomon encoders and decoders can be reused.
+This is the same code as QR Code, so QR Reed-Solomon encoders can be reused.
+Readers need an errors and erasures decoder, which most QR decoders (ZXing, jsQR) do not have.
 
 ### 7.4 Interleaving
 
-The `B` codewords are concatenated in block order into a sequence `q` of `C` bytes.
-They are placed with a golden ratio stride, so any local burst in the symbol spreads over many blocks:
+Codewords are interleaved by byte, block cyclic, as in QR Code:
 
 ```
-P   = smallest integer >= max(1, (C * 40503) / 65536) with gcd(P, C) = 1
-s_0 = 0
-s_(r+1) = (s_r + P) mod C
-placed byte r = q[s_r]          for r = 0..C-1
+for j in 0 .. max(n_i) - 1:
+    for i in 0 .. B - 1:
+        if j < n_i: emit byte j of codeword i
 ```
 
 ### 7.5 Scrambler
@@ -268,13 +307,14 @@ output s & 0xFF
 
 The first 8 output bytes are `3A AB AC 26 AF 23 1A 71`.
 
-The data bit stream is the `C` placed bytes followed by `T - 8C` zero bits.
+The data bit stream is the `C` interleaved bytes followed by `T - 8C` zero bits.
 Byte `i` of the bit stream (the last one padded to 8 bits) is XORed with scrambler output byte `i`, counting from the seed.
+Parity is computed before scrambling.
 There is no mask selection: the scrambler makes every symbol statistically uniform, which also gives readers every palette color in every neighborhood for local calibration.
 
 ### 7.6 Module mapping
 
-The first `T` scrambled bits are mapped to data modules in raster order:
+The first `T` scrambled bits are mapped to data modules in the order of section 4.6:
 
 - P2: one bit per module.
 - P3: three bits per module pair, by the table in section 5.2.
@@ -283,30 +323,37 @@ The first `T` scrambled bits are mapped to data modules in raster order:
 ## 8. Reading (informative)
 
 1. Find the three finders by their 1:1:3:1:1 ratio, in either polarity.
-2. Estimate the module pitch from the finder size and read band A next to the top left finder; fall back to band B, then to combining both.
+2. Read the timing track of band A to get the module pitch, then decode part A. Fall back to band B. If both fail, combine both copies bit by bit with soft values before decoding.
 3. Try the mirrored interpretation when no header decodes.
-4. With `W` and `H` known, predict all alignment pattern positions from the finders and the corner pattern, then refine locally from the nearest known patterns outward. This handles perspective, lens distortion and non flat surfaces.
-5. Calibrate the palette from the palette columns, then track it locally with the data modules themselves (the scrambler makes every color appear everywhere), which handles uneven lighting across large symbols.
-6. Mark modules whose color is ambiguous as erasures. Erasures cost one parity byte, errors cost two.
-7. Unscramble, deinterleave, decode the RS blocks, parse the content stream, decompress with an output limit, verify the CRC.
+4. With `W` and `H` known, set the pitch from the finder distances, then read part B.
+5. Predict all alignment pattern positions from the finders and the corner pattern, then refine from the nearest known patterns outward, checking each grid index. This handles perspective, lens distortion and non flat surfaces.
+6. Calibrate the palette from the swatches, then track it locally with the data modules themselves (the scrambler makes every color appear everywhere), which handles uneven lighting. For P8, estimate a position offset per color channel, which covers plate misregistration and lateral chromatic aberration.
+7. Mark modules whose color is ambiguous as erasures. Erasures cost one parity byte, errors cost two.
+8. Unscramble, deinterleave, decode the RS blocks, parse the content stream, decompress within the decoded length, verify the CRC.
 
-## 9. Writing (informative)
+If band A and band B decode to different valid headers, a reader MAY try both; the CRC decides.
+
+## 9. Writing and rendering (informative)
 
 - Encode the payload with every codec and keep the smallest, `none` included. Use zopfli for deflate-raw and quality 11 for brotli.
 - Pick the smallest `W × H` with the requested aspect ratio, palette, level and holes whose capacity `K` fits the content stream. `tools/capacity.py` implements the layout and capacity rules.
-- A symbol whose aspect ratio matches the camera sensor (4:3) uses the most sensor pixels.
-- Level M is a sensible default. L suits screens and clean print, Q and H suit rough surfaces and outdoor use.
+- Writers SHOULD raise the ECC level when the content stream still fits the same `W × H`.
+- Creator tools SHOULD take holes as fractions of the symbol size, so they scale with it.
+- A symbol for photos SHOULD match the sensor aspect ratio (4:3); screens and projectors suit 16:9.
+- E25 is a sensible default. E12 suits screens and clean print, E38 and E50 suit rough surfaces and outdoor use.
 - Holes cost only their area and 16 header bytes each, no parity.
+- Screens and projectors SHOULD show the symbol at an integer number of device pixels per module, without resampling.
+- Single chip DLP projectors and PWM dimmed screens produce color bands on rolling shutter cameras; prefer 3 chip or laser projectors, and readers SHOULD expose for at least one frame period.
 
 ## 10. Content and security
 
-The symbology carries bytes and a text flag, nothing else: there are no URI shortcuts.
-The brotli dictionary already compresses common URI parts (`tools/compression_bench.py`).
+The symbology carries bytes, a kind and an optional media type, nothing else: there are no URI shortcuts.
+The brotli dictionary already compresses common URI parts (Appendix B).
 App deep links SHOULD use https universal links (or app links), which open the app when installed and a web page otherwise.
 
 Readers:
 
-- MUST bound the decompressed size and MUST reject payloads that exceed it.
+- MUST bound the decoded size by the declared decoded length and by their own limit.
 - MUST show a URI in full and MUST get explicit user confirmation before opening it.
 - MUST NOT open `javascript:`, `data:`, `file:` or `intent:` URIs.
 - SHOULD warn about bidirectional control characters and mixed script hostnames in text.
@@ -317,54 +364,89 @@ Readers:
 Writer conformance: for the same content stream bytes, `W`, `H`, palette, level and holes, every writer MUST produce the identical module grid.
 Codec output is not required to be identical across writers.
 
-Reader conformance: a reader MUST decode every test vector module grid, including the variants with injected errors and erasures within the bounds of section 7.2.
-It MUST support all palettes, codecs, holes and mirrored grids.
-Image capture quality is not a conformance matter.
+Reader conformance:
+
+- A reader MUST decode every test vector module grid, including the variants with injected errors and erasures within the bounds of section 7.2.
+- It MUST support all palettes, codecs, holes and mirrored grids.
+- It MUST accept symbols up to 4096×4096 modules and decoded payloads up to 16 MiB. It MAY accept larger ones.
+- Image capture quality is not a conformance matter; a grading method is an open question.
 
 Test vectors live in `vectors/` (to be written with the reference implementations).
 
 ## 12. Capacity
 
-Payload bytes (after compression) by symbol size, from `tools/capacity.py --table`:
+Payload bytes with codec none, by symbol size, from `tools/capacity.py --table`:
 
-| W × H | data modules | P2 L | P2 M | P2 H | P3 M | P8 L | P8 M | P8 H |
-|---|---|---|---|---|---|---|---|---|
-| 64 × 64 | 87.0% | 382 | 326 | 215 | 492 | 1160 | 992 | 659 |
-| 177 × 177 | 96.1% | 3278 | 2813 | 1868 | 4214 | 9848 | 8453 | 5618 |
-| 256 × 192 | 96.2% | 5157 | 4413 | 2945 | 6615 | 15478 | 13238 | 8828 |
-| 800 × 600 | 97.4% | 51049 | 43689 | 29199 | 65602 | 153228 | 131212 | 87368 |
-| 1600 × 1200 | 97.5% | 204521 | 175145 | 116578 | 262785 | 613643 | 525579 | 349496 |
-| 3200 × 2400 | 97.5% | 818493 | 701021 | 466209 | 1051568 | 2455528 | 2103144 | 1398516 |
+| W × H | data | P2 E12 | P2 E25 | P2 E50 | P3 E25 | P8 E12 | P8 E25 | P8 E50 | E25 iid byte / P2 module errors |
+|---|---|---|---|---|---|---|---|---|---|
+| 64 × 64 | 84.6% | 369 | 315 | 207 | 477 | 1125 | 963 | 639 | 7.70% / 1.00% |
+| 177 × 177 | 95.8% | 3264 | 2799 | 1866 | 4200 | 9810 | 8415 | 5616 | 6.95% / 0.90% |
+| 256 × 192 | 96.0% | 5143 | 4399 | 2935 | 6606 | 15440 | 13221 | 8811 | 6.89% / 0.89% |
+| 800 × 600 | 97.3% | 51034 | 43674 | 29184 | 65581 | 153189 | 131173 | 87365 | 6.14% / 0.79% |
+| 1600 × 1200 | 97.5% | 204506 | 175130 | 116575 | 262764 | 613604 | 525540 | 349493 | 5.71% / 0.73% |
+| 3200 × 2400 | 97.5% | 818478 | 701006 | 466206 | 1051547 | 2455488 | 2103104 | 1398513 | 5.33% / 0.68% |
 
-For comparison, QR version 40 (177 × 177) holds 2953 bytes at L and 2331 at M.
+QR version 40 (177 × 177) holds 2953 bytes at L and 2331 at M.
+At equal parity the Tessera layout holds only 0 to 1.5% more: the gains come from color, compression and size, not from the layout.
 
-What one capture can hold, assuming the symbol fills 90% of a 4:3 frame, 3 pixels per module for P2 and 4.5 for P8 (Bayer demosaicing halves color resolution):
+What one capture can hold, with a 4:3 symbol at 90% of the frame height, 3 pixels per module for P2 and 4.5 for P8:
 
-| sensor | P2 symbol | P2 M | P8 symbol | P8 M |
+| capture | P2 symbol | P2 E25 | P8 symbol | P8 E25 |
 |---|---|---|---|---|
-| 12 MP | 1200 × 900 | 98 KB | 800 × 600 | 131 KB |
-| 48 MP | 2400 × 1800 | 394 KB | 1600 × 1200 | 525 KB |
-| 200 MP | 4800 × 3600 | 1.5 MB | 3200 × 2400 | 2.1 MB |
+| 1080p video frame | 432 × 324 | 12.7 KB | 288 × 216 | 16.8 KB |
+| 4K video frame | 864 × 648 | 50.9 KB | 576 × 432 | 67.9 KB |
+| 12 MP still | 1200 × 900 | 98 KB | 800 × 600 | 131 KB |
 
-These are optimistic: phone lenses rarely resolve their full sensor resolution, and motion blur costs more.
-Brotli compresses typical text and JSON by 4× to 15×, so 1 MB of text fits a 48 MP capture.
+These are best cases on a tripod.
+Handheld captures need 4 to 5 pixels per module for P2 and 6 to 8 for P8.
+48 MP and 200 MP phone sensors bin to about 12 MP, and phone lenses rarely resolve more.
+JPEG and HEIC store chroma at half resolution, so P8 beats P2 per sensor pixel only below about 5.2 pixels per module.
+Brotli compresses text and JSON by 4× to 15× (Appendix B).
+
+A 4K projector at 2 pixels per module shows a 1920 × 1080 symbol: 189 KB in P2 E25, 568 KB in P8 E25.
+Capturing it in one shot takes about 42 MP of effective resolution.
+Beyond one capture, the size limit becomes the number of captures (open question 6).
 
 ## 13. Open questions and decision gates
 
-1. **ECC family.** This draft uses Reed-Solomon because it is optimal for erasures (holes, glare, ambiguous colors), cheap to implement and patent free. LDPC with soft decision decoding can need about 10 to 20% less parity on noise like errors near the resolution limit, but only with soft decoding, and short LDPC codes lose to RS on small symbols. Gate: before 1.0, measure the real channel (error statistics of phone captures at 3 to 5 pixels per module) and compare area at equal failure rate. Switch only if LDPC saves more than about 15%. Candidate codes: CCSDS AR4JA (free specification) or our own QC LDPC tables published under CC0. Avoid 5G NR LDPC (licensed patents).
-2. **Name.** `Data Matrix`, `Grid Matrix` and `Ultracode` are existing symbologies. `QR Code` is a DENSO WAVE trademark, so names with QR (QR2, QRZ, dataQR, byteQR) invite trouble; QRZ is also a well known ham radio site. `ByteMatrix` is a ZXing class.
-3. **P27 palette** (3 levels per CMY channel, 4.75 bits per module) for palette code 3, once P8 reading is proven.
-4. **Alignment spacing.** Fixed `S = 32` costs about 2.5% of the area. Decide by reader tests on curved and handheld captures.
-5. **Timing patterns** are omitted on purpose: the alignment grid and header give the geometry. Validate on large symbols.
-6. **Header placement.** Both bands are on the left edge. Consider moving band B next to the top right finder.
-7. **Multi frame stream mode** for screen to camera transfer, with a fountain code. Out of scope for v1.
+1. **ECC family.** Reed-Solomon on bytes is far from the channel limit on random errors: at E25 an 11000 block symbol fails at 5.1% iid byte errors (0.65% module errors in P2), while the hard decision limit at rate 3/4 is 4.2% bit errors. LDPC with soft decoding should need several times less parity on large symbols. Plan: Reed-Solomon stays for the header and small symbols, and a QC LDPC family becomes ECC family `01` for symbols above about 4 KB. Gate: measure the error statistics of real captures, then compare at equal symbol failure rate. Candidates: CCSDS AR4JA (the NASA/Caltech ARA patent US 7,343,539 is listed as expired; verify freedom to operate) or our own QC tables under CC0. Avoid 5G NR LDPC (licensed patents).
+2. **Name.** `Data Matrix`, `Grid Matrix` and `Ultracode` are existing symbologies. `QR Code` is a DENSO WAVE trademark, so names with QR (QR2, QRZ, dataQR, byteQR) invite trouble; QRZ is also a well known ham radio site. `ByteMatrix` is a ZXing class. `Tessera` collides with Tessera Technologies (now Adeia), Google's transparency log library and Tessera Labs.
+3. **Interleaver.** Block cyclic beat a golden ratio stride and a random permutation in burst simulations, but it degrades when the bytes per cell row share a large factor with `B`. A 2D lattice assignment over cells cut the worst block load further. Decide by burst simulation on the final layout.
+4. **Finder ratio.** The finders match QR Code, so phone QR scanners will lock on and silently fail. That is harmless alone, but it may disturb a bootstrap QR code placed in a hole (README). Test, and change the ratio if needed.
+5. **P27 palette** (3 levels per CMY channel, 4.75 bits per module) for palette code 3, once P8 reading is proven.
+6. **Multi capture.** Stitching several photos of one huge symbol (a building wall) or a fountain coded multi frame stream for screens. The alignment grid indices are the first step for stitching.
+7. **Alignment spacing.** Fixed `S = 32` costs about 2.5% of the area. Decide by reader tests on curved and handheld captures.
+8. **Grading and corpus.** A print and display grading method (like ISO/IEC 15415) and a synthetic capture corpus: blur, noise, JPEG with 4:2:0 chroma, perspective, color cast.
+9. **License.** Proposal: spec under CC BY 4.0, code under Apache 2.0 for its patent grant, and a royalty free commitment from the authors.
 
-## Appendix A. Rationale
+## Appendix A. Rationale and prior art
 
-- **Why not QR Code:** capped at 177 × 177 modules, no color, a logo eats error correction, URL era encoding modes, and selectable masks that every writer must evaluate.
-- **Why not JAB Code (ISO/IEC 23634):** the closest prior art (color, LDPC, rectangles), but capped at 145 modules per side with docked secondary symbols beyond that, a paywalled ISO text, and almost no reader support. A better format does not get adopted by itself: the reader story in the README matters more.
+- **QR Code (ISO/IEC 18004):** capped at 177 × 177 modules, no color, a logo eats error correction, URL era encoding modes, selectable masks that every writer must evaluate.
+- **rMQR (ISO/IEC 23941) and DMRE (ISO/IEC 21471):** rectangular QR and Data Matrix variants, small sizes only.
+- **Han Xin (ISO/IEC 20830):** up to 189 × 189 modules, mono.
+- **JAB Code (ISO/IEC 23634, free as BSI TR-03137, LGPL reference implementation):** the closest prior art: 4 or 8 colors (up to 256 in the BSI profile), LDPC, rectangles. Capped at 145 modules per side, with docked secondary symbols beyond that, and almost no reader support. A better format does not get adopted by itself: the reader story in the README matters more.
+- **Microsoft HCCB:** color, discontinued.
+- **libcimbar:** color icon cells, Reed-Solomon, zstd and a fountain code for animated screen to phone transfer, about 100 KB/s. Not a print format and not a standard.
+- **PaperBack:** about 500 KB per A4 page at 600 dpi with Reed-Solomon, for flatbed scanners, not cameras.
 - **Why a scrambler and no masks:** one deterministic step instead of mask evaluation in every writer; compressed payloads are already random.
+- **Why block cyclic interleaving and 4×2 cells:** compact bytes limit how many bytes a blob of damage touches, and block cyclic spreads them evenly over the blocks.
+- **Why orthogonal header bands with timing:** a single straight defect must not kill both copies, and the header is read before the geometry is known.
 - **Why no base64:** the symbol carries bytes natively; base64 adds 33%.
-- **Why brotli and not zstd:** brotli 11 was smaller than zstd 22 on every sample up to 1 MB, and its built in dictionary helps short text. zstd needs a frame header of about 9 bytes.
-- **Why deflate-raw at all:** every browser and standard library decodes and encodes it natively, so a writer without a brotli encoder still compresses.
-- **Why raster order:** the simplest order to implement; the stride interleaver does the spreading.
+- **Why brotli and not zstd:** see Appendix B. zstd also needs a frame header of about 9 bytes.
+- **Why deflate-raw at all:** browsers (`CompressionStream`), Python, Java, Swift (zlib) and Go encode and decode it natively, so a browser writer without a brotli encoder still compresses. Browsers decode brotli natively only in Safari and Firefox, so web readers bundle a brotli decoder with its 122 KB dictionary.
+
+## Appendix B. Codec measurements
+
+Encoded bytes from `tools/compression_bench.py` (zlib level 9, zopfli with 50 iterations, brotli quality 11, zstd level 22):
+
+| input | raw | deflate9 | zopfli | brotli11 | zstd22 |
+|---|---|---|---|---|---|
+| short URL | 27 | 29 | 29 | 31 | 36 |
+| long URL with query | 124 | 106 | 104 | 76 | 113 |
+| vCard | 163 | 140 | 136 | 128 | 144 |
+| GitHub API JSON | 32569 | 2800 | 2500 | 2094 | 2468 |
+| RFC 8259 text | 28360 | 8868 | 8555 | 7124 | 8514 |
+| 1 MB English word list | 1000000 | 306273 | 269066 | 264747 | 269708 |
+
+Brotli 11 was the smallest on every input above about 60 bytes, and zstd 22 was never the smallest.
+zopfli is 3 to 12% smaller than zlib level 9, with the same decoder.

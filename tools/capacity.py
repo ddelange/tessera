@@ -2,42 +2,52 @@
 # /// script
 # requires-python = ">=3.10"
 # ///
-"""Compute the SPEC.md symbol layout and payload capacity.
+"""Compute the SPEC.md symbol layout, payload capacity and random error tolerance.
 
 Usage:
-  capacity.py W H [--hole x,y,w,h]...   one symbol, all palettes and levels
+  capacity.py W H [--hole x,y,w,h]...   one symbol
   capacity.py --table                    the capacity table in SPEC.md
 """
 
 import argparse
+from math import comb
 
 S = 32  # alignment grid spacing
 BITS = {"P2": lambda m: m, "P3": lambda m: m // 2 * 3, "P8": lambda m: 3 * m}
-LEVELS = "LMQH"  # parity fraction (level + 1) / 8
+LEVELS = ["E12", "E25", "E38", "E50"]  # parity fraction (code + 1) / 8
 
 
 def header_bytes(holes):
-    return 11 + 16 * len(holes)
+    return 12 + 16 * len(holes)
+
+
+def fixed_rects(W, H, n):
+    """Inclusive rects x0, y0, x1, y1 that are never data."""
+    return [
+        (0, 0, 7, 7), (W - 8, 0, W - 1, 7), (0, H - 8, 7, H - 1),  # finders + separators
+        (8, 0, n + 11, 8),  # band A: n header columns, 4 palette columns, timing row 8
+        (W - 9, 8, W - 1, n + 11),  # band B: n header rows, 4 palette rows, timing column W-9
+        (W - 9, H - 9, W - 5, H - 5),  # corner alignment pattern
+    ]
 
 
 def free_modules(W, H, holes=()):
-    """Count data modules: everything not finder, header band, alignment pattern or hole."""
+    """Count data modules: everything not finder, band, alignment pattern or hole."""
     n = header_bytes(holes)
-    if W < n + 18 or H < 18:
-        raise ValueError(f"symbol too small: need W >= {n + 18}, H >= 18")
-    fixed = [  # inclusive rects x0, y0, x1, y1
-        (0, 0, 7, 7), (W - 8, 0, W - 1, 7), (0, H - 8, 7, H - 1),  # finders + separators
-        (8, 0, 8 + n, 7), (8, H - 8, 8 + n, H - 1),  # header bands + palette column
-    ]
+    if W < n + 21 or H < n + 21:
+        raise ValueError(f"symbol too small: need W, H >= {n + 21}")
+    fixed = fixed_rects(W, H, n)
     hole_rects = [(x, y, x + w - 1, y + h - 1) for x, y, w, h in holes]
-    for r in hole_rects:
-        if r[0] < 0 or r[1] < 0 or r[2] >= W or r[3] >= H or any(overlap(r, f) for f in fixed):
-            raise ValueError(f"hole {r} out of bounds or over a finder or header band")
+    if sum(w * h for _, _, w, h in holes) * 4 > W * H:
+        raise ValueError("holes cover more than 1/4 of the symbol")
+    for i, r in enumerate(hole_rects):
+        if r[0] < 0 or r[1] < 0 or r[2] >= W or r[3] >= H or any(overlap(r, f) for f in fixed + hole_rects[:i]):
+            raise ValueError(f"hole {r} out of bounds, overlapping, or over a reserved area")
     grid = bytearray(W * H)
     for x0, y0, x1, y1 in fixed + hole_rects:
         for y in range(y0, y1 + 1):
             grid[y * W + x0 : y * W + x1 + 1] = b"\1" * (x1 - x0 + 1)
-    for cx in centers(W):
+    for cx in centers(W):  # the corner pattern is in fixed, so it is skipped here
         for cy in centers(H):
             r = (cx - 2, cy - 2, cx + 2, cy + 2)
             if not any(overlap(r, f) for f in fixed + hole_rects):
@@ -56,19 +66,43 @@ def overlap(a, b):
     return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
 
 
+def blocks(c, level):
+    """(n, p) per RS block."""
+    b = -(-c // 255)
+    return [(n, -(-n * (LEVELS.index(level) + 1) // 8)) for n in (c // b + (i < c % b) for i in range(b))]
+
+
+def varint_len(v):
+    return max(1, -(-v.bit_length() // 7))
+
+
 def payload_capacity(modules, palette, level):
-    """Max encoded stream bytes, after RS parity and the content header (1 + varint + crc32)."""
-    c = BITS[palette](modules) // 8
-    blocks = -(-c // 255)
-    k = 0
-    for i in range(blocks):
-        n = c // blocks + (i < c % blocks)
-        k += n - -(-n * (LEVELS.index(level) + 1) // 8)
-    for varint in (1, 2, 3, 4, 5):
-        cap = k - 5 - varint
-        if cap < 128**varint:
-            return max(cap, 0)
-    raise ValueError("too large")
+    """Max payload bytes with codec none: K minus content byte, two LEB128 lengths and CRC-32."""
+    k = sum(n - p for n, p in blocks(BITS[palette](modules) // 8, level))
+    cap = k - 5
+    while cap > 0 and cap + 2 * varint_len(cap) > k - 5:
+        cap -= 1
+    return max(cap, 0)
+
+
+def iid_tolerance(c, level, fail=0.01):
+    """Highest iid byte error rate at which the whole symbol fails with probability <= fail."""
+    sizes = {}
+    for n, p in blocks(c, level):
+        sizes[(n, p // 2)] = sizes.get((n, p // 2), 0) + 1
+
+    def symbol_fail(eps):
+        ok = 1.0
+        for (n, t), count in sizes.items():
+            tail = sum(comb(n, k) * eps**k * (1 - eps) ** (n - k) for k in range(t + 1, n + 1))
+            ok *= (1 - tail) ** count
+        return 1 - ok
+
+    lo, hi = 0.0, 0.5
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if symbol_fail(mid) <= fail else (lo, mid)
+    return lo
 
 
 def main():
@@ -77,16 +111,22 @@ def main():
     p.add_argument("--hole", action="append", default=[], type=lambda s: tuple(map(int, s.split(","))))
     p.add_argument("--table", action="store_true")
     a = p.parse_args()
-    sizes = [(64, 64), (128, 96), (256, 192), (800, 600), (1600, 1200), (2400, 1800), (3200, 2400)] if a.table else [tuple(a.dims)]
-    print("W x H".ljust(12) + "data mods".rjust(10) + "".join(f"{pal}-{lvl}".rjust(10) for pal in BITS for lvl in "LMH"))
+    sizes = [(64, 64), (177, 177), (256, 192), (800, 600), (1600, 1200), (3200, 2400)] if a.table else [tuple(a.dims)]
+    cols = [(pal, lvl) for pal in BITS for lvl in ("E12", "E25", "E50")]
+    print("W x H".ljust(12) + "data".rjust(7) + "".join(f"{pal}-{lvl}".rjust(11) for pal, lvl in cols) + "  E25 iid byte / P2 module errors")
     for W, H in sizes:
         m = free_modules(W, H, a.hole)
-        print(f"{W}x{H}".ljust(12) + f"{m / (W * H):.1%}".rjust(10) + "".join(str(payload_capacity(m, pal, lvl)).rjust(10) for pal in BITS for lvl in "LMH"))
+        eps = iid_tolerance(m // 8, "E25")
+        print(
+            f"{W}x{H}".ljust(12) + f"{m / (W * H):.1%}".rjust(7)
+            + "".join(str(payload_capacity(m, pal, lvl)).rjust(11) for pal, lvl in cols)
+            + f"  {eps:.2%} / {1 - (1 - eps) ** (1 / 8):.2%}"
+        )
 
 
 assert centers(21) == [6, 14] and centers(45) == [6, 38] and centers(77) == [6, 38, 70]
-assert free_modules(29, 18) == 29 * 18 - 3 * 64 - 2 * 8 * 12 - 25  # only the corner alignment pattern fits
-assert payload_capacity(8 * 255, "P2", "L") == 223 - 7  # 2 byte varint
+assert free_modules(33, 33) == 33 * 33 - 3 * 64 - 2 * 16 * 9 - 25  # only the corner alignment pattern fits
+assert payload_capacity(8 * 255, "P2", "E12") == 223 - 9  # two 2 byte varints
 
 if __name__ == "__main__":
     main()

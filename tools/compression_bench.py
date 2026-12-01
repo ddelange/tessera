@@ -51,10 +51,10 @@ CODECS = {
 def main():
     inputs = dict(SAMPLES)
     for arg in sys.argv[1:]:
-        inputs[Path(arg).name] = Path(arg).read_bytes()
+        inputs[arg] = Path(arg).read_bytes()
     print("input".ljust(22) + "".join(name.rjust(10) for name in CODECS))
     for label, data in inputs.items():
-        print(label[:22].ljust(22) + "".join(str(len(fn(data))).rjust(10) for fn in CODECS.values()))
+        print(label[-22:].ljust(22) + "".join(str(len(fn(data))).rjust(10) for fn in CODECS.values()))
 
 
 if __name__ == "__main__":
