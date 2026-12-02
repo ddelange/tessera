@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 ddelange -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+
 # Tessera
 
 An open 2D matrix symbology with no size limit: rectangular, 2 level, 3 level or 8 color, LDPC error corrected, brotli compressed, with declared holes for logos.

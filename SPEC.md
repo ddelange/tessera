@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 ddelange -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+
 # Tessera symbology, draft v0.6
 
 Status: brainstorm draft, not frozen. License: BSD 3-Clause (`LICENSE`).

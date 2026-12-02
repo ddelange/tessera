@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 ddelange -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+
 # Test vectors
 
 `vectors.json` is a list of symbols, generated from the JS encoder by `node vectors/generate.mjs`.

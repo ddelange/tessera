@@ -1,4 +1,6 @@
 #!/usr/bin/env -S uv run --script
+# SPDX-FileCopyrightText: 2026 ddelange
+# SPDX-License-Identifier: BSD-3-Clause
 # /// script
 # requires-python = ">=3.10"
 # dependencies = ["numpy"]

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 ddelange
+// SPDX-License-Identifier: BSD-3-Clause
 // Tessera image reader (SPEC 8, informative): finds the finders, reads header part A beside them, refines an alignment mesh
 // outward from the finders, calibrates the palette per mesh cell, then decodes the module grid with tessera.js.
 // Self test: node reader.js

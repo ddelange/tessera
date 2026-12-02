@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 ddelange
+// SPDX-License-Identifier: BSD-3-Clause
 // Generate vectors/vectors.json from the JS encoder. Usage: node vectors/generate.mjs
 import { writeFileSync } from "node:fs";
 import * as T from "../tessera.js";

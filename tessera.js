@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 ddelange
+// SPDX-License-Identifier: BSD-3-Clause
 // Tessera symbology, SPEC.md v0.6: layout, encoder, and a grid decoder with error correction.
 // Self test: node tessera.js
 

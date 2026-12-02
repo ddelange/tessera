@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ddelange
+# SPDX-License-Identifier: BSD-3-Clause
 .PHONY: serve test
 
 # The writer page imports an ES module, so it needs http, not file://.
