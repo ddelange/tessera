@@ -335,20 +335,39 @@ async function readSymbol(img, lumAt, at, inverted, f, a) {
         }
         continue;
       }
-      const chans = palCode === 2 ? [0, 1, 2].map((c) => (i) => rgb[3 * i + c]) : [lum];
-      const cs = chans.map((get) => centers(list.map(get), 2));
-      for (const i of list) {
-        let v = 0;
-        for (let k = 0; k < chans.length; k++) {
-          const [lo, hi] = cs[k];
-          const t = (chans[k](i) - lo) / (hi - lo);
-          if (!(hi - lo > contrast / 6) || Math.abs(t - 0.5) < 0.12) {
-            v = 255;
-            break;
+      if (palCode === 2) {
+        // SPEC 8.6: the 8 colors start at the swatches and follow the data modules of the cell (k-means in RGB), as cameras
+        // mix the channels too much for a threshold per channel; a module about as near to two colors is erased
+        const c = Float64Array.from(swatches.flat());
+        let [q1, q2, d1, d2] = [0, 0, 0, 0];
+        const near = (i) => {
+          [d1, d2] = [Infinity, Infinity];
+          for (let q = 0; q < 8; q++) {
+            const d = (rgb[3 * i] - c[3 * q]) ** 2 + (rgb[3 * i + 1] - c[3 * q + 1]) ** 2 + (rgb[3 * i + 2] - c[3 * q + 2]) ** 2;
+            if (d < d1) (q2 = q1), (d2 = d1), (q1 = q), (d1 = d);
+            else if (d < d2) (q2 = q), (d2 = d);
           }
-          v = (v << 1) | (t < 0.5 !== inverted ? 1 : 0); // P8: cyan absorbs red, magenta green, yellow blue
+        };
+        for (let it = 0; it < 6; it++) {
+          const acc = new Float64Array(32);
+          for (const i of list) {
+            near(i);
+            for (let k = 0; k < 3; k++) acc[4 * q1 + k] += rgb[3 * i + k];
+            acc[4 * q1 + 3]++;
+          }
+          for (let q = 0; q < 8; q++) if (acc[4 * q + 3] >= 4) for (let k = 0; k < 3; k++) c[3 * q + k] = acc[4 * q + k] / acc[4 * q + 3];
         }
-        grid[i] = v;
+        for (const i of list) {
+          near(i);
+          const gap = Math.hypot(c[3 * q1] - c[3 * q2], c[3 * q1 + 1] - c[3 * q2 + 1], c[3 * q1 + 2] - c[3 * q2 + 2]);
+          grid[i] = Math.sqrt(d2) - Math.sqrt(d1) < 0.2 * gap ? 255 : q1;
+        }
+        continue;
+      }
+      const [lo, hi] = centers(list.map(lum), 2);
+      for (const i of list) {
+        const t = (lum(i) - lo) / (hi - lo);
+        grid[i] = !(hi - lo > contrast / 6) || Math.abs(t - 0.5) < 0.12 ? 255 : t < 0.5 !== inverted ? 1 : 0;
       }
     }
     return grid;
@@ -356,6 +375,16 @@ async function readSymbol(img, lumAt, at, inverted, f, a) {
 
   let pos = mesh(found);
   let rgb = sample(pos);
+  // SPEC 4.3: swatch k, the 2 x 2 modules at column 8 + N + 2 (k mod 2), row 2 (k / 2) of band A, and transposed in band B
+  const N = T.headerLength(false, a.nh);
+  const swatches = Array.from({ length: 8 }, (_, k) => {
+    const sum = [0, 0, 0];
+    for (let d = 0; d < 4; d++) {
+      const [u, v] = [2 * (k % 2) + (d & 1), 2 * Math.floor(k / 2) + (d >> 1)];
+      for (const i of [v * W + 8 + N + u, (8 + N + u) * W + W - 8 + v]) for (let ch = 0; ch < 3; ch++) sum[ch] += rgb[3 * i + ch] / 8;
+    }
+    return sum;
+  });
   const header = T.readHeader(classify(rgb, null, 0), W, H); // the header is black and white in every palette
   const L = T.layout(W, H, header.holes, header.pal);
   if (header.holes.length) {
@@ -405,10 +434,10 @@ export async function readImage(img) {
 }
 
 // A synthetic photo of a symbol: rotated, in perspective, 2x2 supersampled, box blurred, with noise and art in the holes.
-export function photo(sym, { px, quiet = 4, angle = 0, tilt = 0, blur = 1, noise = 6, mirror = false, invert = false }) {
+export function photo(sym, { px, quiet = 4, angle = 0, tilt = 0, blur = 1, noise = 6, mirror = false, invert = false, colors }) {
   const { W, H, grid, kind, pal } = sym;
   const ink = [[[230, 226, 214], [28, 28, 40]], [[230, 226, 214], [128, 126, 128], [28, 28, 40]]][pal];
-  const colors = ink ?? [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [k & 4 ? 30 : 235, k & 2 ? 35 : 230, k & 1 ? 40 : 215]);
+  colors = [...(colors ?? ink ?? [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [k & 4 ? 30 : 235, k & 2 ? 35 : 230, k & 1 ? 40 : 215]))];
   if (invert) colors.reverse();
   const [c, s, g] = [Math.cos(angle), Math.sin(angle), tilt / ((W + 2 * quiet) * px)];
   const [sw, sh] = [(W + 2 * quiet) * px, (H + 2 * quiet) * px];
@@ -468,6 +497,8 @@ export async function selfTest() {
     ["P2 E25, LDPC, a hole", symbol(96, 72, 0, 2, [[38, 28, 20, 16]]), { px: 5.5, angle: -0.15, tilt: 0.2 }],
     ["P8 E25", symbol(64, 48, 2, 2), { px: 7, angle: 0.5 }],
     ["P3 E25", symbol(80, 60, 1, 2), { px: 6, angle: 0.1, tilt: 0.1 }],
+    // a phone screen through a laptop webcam: the mean RGB of each P8 color in a real capture, with the channels mixed
+    ["P8 E25 in a webcam's colors", symbol(49, 37, 2, 2, [[17, 9, 15, 18]]), { px: 9, angle: -0.35, tilt: 0.15, colors: [[215, 203, 236], [214, 201, 157], [169, 79, 191], [183, 85, 81], [129, 173, 222], [134, 180, 130], [41, 25, 202], [55, 45, 58]] }],
     ["P2 E12 mirrored", symbol(60, 45, 0, 1), { px: 5, mirror: true }],
     ["P2 E25 inverted", symbol(40, 40, 0, 2), { px: 6, invert: true }],
     ["P8 E6 as the writer renders it, 1 px per module", symbol(120, 90, 2, 0), { px: 1, quiet: 1, exact: true }],
