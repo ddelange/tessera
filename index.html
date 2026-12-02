@@ -7,8 +7,38 @@
 <!-- The browser blocks every request to another host than delange.dev, which serves the default logo, so nothing typed here can leave the page -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; connect-src 'self' https://delange.dev">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Tessera 2D code writer</title>
-<meta name="description" content="Write and read Tessera symbols: an open 2D matrix code with no size limit, in one ink color with 2 or 3 tones or in 8 colors, brotli compressed, with holes for logos. Your data never leaves your browser.">
+<title>Tessera: open 2D barcode for files and large data, a QR code alternative</title>
+<meta name="description" content="Free writer and reader for Tessera, an open 2D barcode for files and large data: no size limit, any aspect ratio, black and white, grey or 8 colors, holes for logos. Nothing is uploaded.">
+<link rel="canonical" href="https://delange.dev/tessera/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://delange.dev/tessera/">
+<meta property="og:title" content="Tessera: open 2D barcode for files and large data">
+<meta property="og:description" content="Free writer and reader for Tessera, an open 2D barcode for files and large data: no size limit, any aspect ratio, black and white, grey or 8 colors, holes for logos. Nothing is uploaded.">
+<meta property="og:image" content="https://delange.dev/tessera/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A Tessera symbol in 8 colors, 58 by 29 modules">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "name": "Tessera 2D code writer and reader",
+  "alternateName": "Tessera",
+  "url": "https://delange.dev/tessera/",
+  "description": "Free writer and reader for Tessera, an open 2D barcode for files and large data: no size limit, any aspect ratio, black and white, grey or 8 colors, holes for logos. Nothing is uploaded.",
+  "image": "https://delange.dev/tessera/preview.png",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Any",
+  "browserRequirements": "Requires JavaScript and WebAssembly",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
+  "license": "https://spdx.org/licenses/BSD-3-Clause.html",
+  "author": { "@type": "Person", "name": "ddelange", "url": "https://github.com/ddelange" },
+  "sameAs": "https://github.com/ddelange/tessera",
+  "isBasedOn": { "@type": "TechArticle", "name": "Tessera symbology specification", "url": "https://delange.dev/tessera/SPEC.html" }
+}
+</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M3 9h18M3 15h18M9 3v18M15 3v18'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -120,6 +150,16 @@
   .corner { position: absolute; top: 0; right: 0; }
   .corner svg { display: block; width: 5rem; height: 5rem; stroke: none; fill: var(--text); }
   .corner .octo { fill: var(--bg); }
+  .about { width: calc(100% - 2rem); max-width: 64rem; margin: 0 auto 1.5rem; gap: .75rem; }
+  .about :is(h3, p) { margin: 0; }
+  .about > h2:not(:first-child) { margin-top: 1rem; }
+  .about h3 { margin-top: .5rem; font-size: 1rem; }
+  .about a { color: var(--accent); }
+  .about code { font: .875em ui-monospace, Menlo, monospace; }
+  .scroll { overflow-x: auto; }
+  .compare { min-width: 44rem; }
+  .compare th { padding: .375rem .5rem; text-align: left; vertical-align: bottom; color: var(--muted); font-weight: 500; }
+  .compare td:first-child { color: var(--text); }
   footer { padding: 0 1rem 1rem; text-align: center; font-size: .875rem; color: var(--muted); }
   footer a { color: inherit; }
   [hidden] { display: none !important; }
@@ -226,6 +266,64 @@
     </div>
   </section>
 </main>
+<section class="card about" id="about">
+  <h2>What Tessera is</h2>
+  <p>Tessera is an open 2D barcode, a matrix symbology, for files and large data.
+  It carries any bytes: text, or a file with an optional name and media type.
+  A symbol takes any size up to 2<sup>32</sup> − 1 modules per side and any aspect ratio, from a square to a long strip.
+  It comes in black and white, in 3 levels of one ink or in 8 colors, with built in brotli compression and error correction from 6.25% to 50% parity, LDPC on all but the smallest symbols.
+  Up to 3 holes for logos, text or art cost no error correction.</p>
+  <p>Use it where QR Code runs out of room: to put a file into an image, to show data on a screen to a phone camera, or to print a file on paper.
+  The writer and reader above run in your browser, and <a href="https://github.com/ddelange/tessera/blob/main/python/tessera.py">python/tessera.py</a> is an independent reference with a command line.
+  The <a href="SPEC.html">specification</a> is a draft under the BSD 3-Clause license.</p>
+  <h2>Compared with other 2D codes</h2>
+  <div class="scroll">
+    <table class="compare">
+      <thead><tr><th>Symbology</th><th>Largest symbol</th><th>Colors</th><th>Error correction</th><th>Used for</th></tr></thead>
+      <tbody>
+        <tr><td>Tessera, draft</td><td>2<sup>32</sup> − 1 modules per side, up to about 131 KB from one 12 MP photo</td><td>2 or 3 levels of one ink, or 8 colors</td><td>LDPC, Reed-Solomon below 4096 data bits</td><td>files and large data on screens, paper and photos</td></tr>
+        <tr><td>QR Code, ISO/IEC 18004</td><td>177 × 177 modules, 2953 bytes</td><td>mono</td><td>Reed-Solomon</td><td>short URLs, read by every phone camera</td></tr>
+        <tr><td>Data Matrix, ISO/IEC 16022</td><td>144 × 144 modules, 1556 bytes</td><td>mono</td><td>Reed-Solomon</td><td>parts marking, GS1 labels on medicines</td></tr>
+        <tr><td>PDF417, ISO/IEC 15438</td><td>1850 text characters or 2710 digits</td><td>mono</td><td>Reed-Solomon</td><td>driver's licenses, boarding passes</td></tr>
+        <tr><td>Aztec Code, ISO/IEC 24778</td><td>151 × 151 modules, 1914 bytes</td><td>mono</td><td>Reed-Solomon</td><td>rail and airline tickets</td></tr>
+        <tr><td>MaxiCode, ISO/IEC 16023</td><td>a fixed 1 inch square, about 93 characters</td><td>mono</td><td>Reed-Solomon</td><td>UPS parcel sorting</td></tr>
+        <tr><td>DotCode, AIM</td><td>no maximum, 100 × 99 dots recommended</td><td>mono</td><td>Reed-Solomon</td><td>fast industrial printing, tobacco traceability</td></tr>
+        <tr><td>Han Xin, ISO/IEC 20830</td><td>189 × 189 modules, 3261 bytes</td><td>mono</td><td>Reed-Solomon</td><td>Chinese characters</td></tr>
+        <tr><td>JAB Code, ISO/IEC 23634</td><td>145 modules per side, more with docked secondary symbols</td><td>4 or 8, up to 256 in the BSI profile</td><td>LDPC</td><td>color codes, with almost no reader support</td></tr>
+        <tr><td>libcimbar</td><td>animated frames, about 100 KB/s</td><td>color icon cells</td><td>Reed-Solomon, fountain code</td><td>screen to phone transfer, not print</td></tr>
+        <tr><td>PaperBack</td><td>about 500 KB per A4 page at 600 dpi</td><td>mono</td><td>Reed-Solomon</td><td>paper backup with a flatbed scanner</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>rMQR and DMRE, the rectangular variants of QR Code and Data Matrix, come in small sizes only, and Microsoft's color HCCB is discontinued.
+  Appendix A of the <a href="SPEC.html#appendix-a-rationale-and-prior-art">specification</a> has the details.</p>
+  <h2>Questions and answers</h2>
+  <h3>How do I put a file into a barcode offline?</h3>
+  <p>Drop the file on the writer at the top of this page and download the symbol as a PNG or WebP image.
+  The symbol stores the file name, so the reader saves the file under it.
+  Nothing is uploaded: the writer and reader run in your browser.
+  On a command line, <code>python/tessera.py write file.pdf &gt; tessera.png</code> does the same, and <code>python/tessera.py read tessera.png</code> saves file.pdf again.</p>
+  <h3>How much data fits in one symbol?</h3>
+  <p>The camera sets the limit, not the format.
+  In 8 colors, one 12 MP photo holds up to about 131 KB, a 4K video frame about 68 KB and a 1080p frame about 17 KB.
+  A lossless image read at 1 pixel per module holds far more: an 8000 × 6000 symbol in 8 colors carries about 13 MB.
+  QR Code holds at most 2953 bytes.</p>
+  <h3>Can a logo go in the symbol without costing error correction?</h3>
+  <p>Yes.
+  A symbol declares up to 3 holes in its header and readers skip them, so a logo, text or art in a hole costs only its area.
+  A logo on a QR Code covers data modules and uses up error correction.</p>
+  <h3>How does Tessera compare with JAB Code?</h3>
+  <p>JAB Code is the closest prior art: 4 or 8 colors, LDPC and rectangles, capped at 145 modules per side, beyond which it docks secondary symbols.
+  A Tessera symbol stays one symbol at any size.
+  JAB Code is an ISO standard with an LGPL reference implementation, and Tessera is a draft under the BSD 3-Clause license.</p>
+  <h3>Can it move a file from a screen to a phone, or keep a file on paper?</h3>
+  <p>Yes, one symbol per capture: show the symbol on a screen or print it, then scan it or take a photo with the reader.
+  Screens show it best at a whole number of pixels per module, and the 8 colors print as solid overprints without halftoning.
+  Animated transfer over many frames is not part of version 1: libcimbar does that.</p>
+  <h3>Do phone cameras read it?</h3>
+  <p>Not the built in camera app: open delange.dev/tessera/#reader in the browser, or switch this page to Reader at the top.
+  A writer can put a small QR code with the reader URL into a hole, so any phone camera finds the reader.</p>
+</section>
 <footer>Made with ❤️ by <a href="https://github.com/ddelange">ddelange</a> · Open source (<a href="https://github.com/ddelange/tessera/blob/main/LICENSE">BSD-3</a>)</footer>
 <div id="status" role="status" hidden></div>
 <template id="holetpl">
@@ -1012,10 +1110,12 @@ $("rcopy").addEventListener("click", () => navigator.clipboard.writeText(found?.
 $("open").addEventListener("click", () => window.open($("open").title, "_blank", "noopener,noreferrer"));
 
 // The switch in the header: writer on the left, reader on the right; #reader opens the page as a reader
+const pageTitle = document.title; // the writer keeps the title in <head>, which search engines that run this script index
 function setMode(reader) {
   [$("writer").hidden, $("reader").hidden] = [reader, !reader];
   $("mode").setAttribute("aria-checked", reader);
-  $("title").textContent = document.title = `Tessera 2D code ${reader ? "reader" : "writer"}`;
+  $("title").textContent = `Tessera 2D code ${reader ? "reader" : "writer"}`;
+  document.title = reader ? "Tessera 2D code reader" : pageTitle;
   if (!reader) stopCamera();
 }
 $("mode").addEventListener("click", () => {

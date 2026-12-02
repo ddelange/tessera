@@ -3,7 +3,10 @@
 
 # Tessera
 
-An open 2D matrix symbology with no size limit: rectangular, 2 level, 3 level or 8 color, LDPC error corrected, brotli compressed, with declared holes for logos.
+An open 2D barcode for files and large data, where QR Code and Data Matrix run out of room.
+Tessera is a matrix symbology with no size limit: rectangular in any aspect ratio, black and white, 3 levels of grey or 8 colors, LDPC error corrected, brotli compressed, with optional file names and holes for logos that cost no error correction.
+Put a file into an image, show it on a screen to a phone camera or print it on paper, and read it back in the browser, with nothing uploaded.
+[SPEC Appendix A](SPEC.md#appendix-a-rationale-and-prior-art) compares it with QR Code, Data Matrix, PDF417, Aztec Code, JAB Code, libcimbar and PaperBack.
 
 Status: draft spec, a browser writer and a browser reader. License: [BSD 3-Clause](LICENSE), spec and code.
 
