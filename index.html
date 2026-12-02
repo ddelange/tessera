@@ -231,7 +231,7 @@
     <details><summary>Details</summary><table id="more"></table></details>
     <div class="buttons">
       <button id="download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download .png</button>
-      <button id="webpdl" hidden><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download .webp</button>
+      <button id="webpdl"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download .webp</button>
       <button id="copy"><svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy image</button>
     </div>
   </section>
@@ -356,7 +356,6 @@ let file = null;
 const holes = []; // { el, logo, name, clear }, in the order of the rows
 let current = null;
 let pxAuto = true; // until the user types a pixels per module value
-let webpOk = false; // the browser encodes lossless WebP, see webpLossless()
 
 const isUtf8 = (bytes) => {
   try {
@@ -585,14 +584,22 @@ async function render(sym) {
   });
   // ponytail: encodes both formats on every change, encode only the chosen one if big symbols get slow
   // ponytail: reads the whole canvas at 4 bytes per pixel, write rows from the grid if huge canvases run out of memory
-  const png = await T.indexedPng(ctx.getImageData(0, 0, canvas.width, canvas.height), packed); // opaque, so never null
-  const lossless = webpOk ? await canvas.convertToBlob({ type: "image/webp", quality: 1 }) : null; // quality 1 is lossless
-  const webp = lossless?.type === "image/webp" ? lossless : null;
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const png = await T.indexedPng(image, packed); // opaque, so never null
+  const webp = Math.max(image.width, image.height) <= 16383 ? await webpLossless(image).catch(() => null) : null; // the WebP limit per side
   const preview = $("preview");
   URL.revokeObjectURL(preview.src);
   preview.src = await imageUrl(webp ?? png, fileName(sym, webp ? "webp" : "png"));
   preview.style.aspectRatio = `${canvas.width} / ${canvas.height}`; // the box follows the shape, not px: display only, the image keeps px
   return { px, width: canvas.width, height: canvas.height, png, webp };
+}
+
+// Lossless WebP from libwebp 1.6.0 in vendor/libwebp: browsers encode it at their lowest effort, or lossy, or not at all.
+// It beats the indexed PNG by 1% to 46%. Lossy WebP is no option: it is 2 to 5 times larger on module grids and shifts P8 colors at 1 and 2 px per module.
+let webpEncoder;
+async function webpLossless(image) {
+  webpEncoder ??= import("./vendor/libwebp/webp_enc.js");
+  return new Blob([await (await webpEncoder).encode(image)], { type: "image/webp" });
 }
 
 const fileName = (s, ext) => `tessera-${s.W}x${s.H}-${["P2", "P3", "P8"][s.pal]}-${T.LEVELS[s.level]}.${ext}`;
@@ -672,7 +679,8 @@ async function build() {
     $("error").textContent = e.message;
     $("error").hidden = false;
   }
-  $("download").disabled = $("webpdl").disabled = $("copy").disabled = !current;
+  $("download").disabled = $("copy").disabled = !current;
+  $("webpdl").disabled = !current?.webp;
   $("busy").textContent = "";
   record();
 }
@@ -922,34 +930,13 @@ $("copy").addEventListener("click", async () => {
     toast(`Copy failed: ${e.message}`, true);
   }
 });
-// Offers WebP only where the browser encodes it pixel exact: quality 1 is lossless in Chromium, other encoders may be lossy.
-// Lossy WebP is no option: it is 2 to 5 times larger on module grids and shifts P8 colors at 1 and 2 px per module.
-async function webpLossless() {
-  const src = new OffscreenCanvas(4, 4).getContext("2d");
-  for (let i = 0; i < 16; i++) {
-    src.fillStyle = P8[(i * 3) % 8];
-    src.fillRect(i % 4, i >> 2, 1, 1);
-  }
-  const blob = await src.canvas.convertToBlob({ type: "image/webp", quality: 1 });
-  if (blob.type !== "image/webp") return false;
-  const back = new OffscreenCanvas(4, 4).getContext("2d");
-  back.drawImage(await createImageBitmap(blob), 0, 0);
-  const [a, b] = [src, back].map((c) => c.getImageData(0, 0, 4, 4).data);
-  return a.every((v, i) => v === b[i]);
-}
 // The symbol is stored only while the page is open, so typed data does not linger in the browser.
 // globalThis.caches is missing outside secure contexts, such as plain http to a LAN address.
 const cleared = globalThis.caches?.delete("symbol");
 addEventListener("pagehide", () => globalThis.caches?.delete("symbol"));
 navigator.serviceWorker?.register("sw.js").catch(() => {}); // without it the preview keeps blob: URLs
 navigator.serviceWorker?.addEventListener("controllerchange", schedule);
-webpLossless()
-  .catch(() => false)
-  .then((ok) => {
-    $("webpdl").hidden = !ok;
-    webpOk = ok;
-    build();
-  });
+build();
 
 // Reader: an image file, a pasted or dropped image, or live camera frames until one decodes.
 const EXT = { "text/plain": "txt", "image/jpeg": "jpg", "image/svg+xml": "svg", "text/markdown": "md", "application/octet-stream": "bin", "audio/mpeg": "mp3", "text/javascript": "js" };
