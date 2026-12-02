@@ -1,11 +1,14 @@
 <!-- SPDX-FileCopyrightText: 2026 ddelange -->
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 
+<p align="center"><a href="https://delange.dev/tessera/"><img src="preview.png" width="60%" alt="A Tessera symbol in 8 colors with the delange.dev logo and the words delange.dev/tessera in two holes"></a></p>
+
 # Tessera
 
 An open 2D barcode for files and large data, where QR Code and Data Matrix run out of room.
-Tessera is a matrix symbology with no size limit: rectangular in any aspect ratio, black and white, 3 levels of grey or 8 colors, LDPC error corrected, brotli compressed, with optional file names and holes for logos that cost no error correction.
-Put a file into an image, show it on a screen to a phone camera or print it on paper, and read it back in the browser, with nothing uploaded.
+Tessera is a matrix symbology with no size limit: rectangular in any aspect ratio, one ink color in 2 or 3 tones or 8 colors, LDPC error corrected, brotli compressed, with optional file names and holes for logos that cost no error correction.
+Put a file into an image, show it on a screen to a phone camera or print it on paper, and read it back in the browser.
+**Your data never leaves your browser.**
 [SPEC Appendix A](SPEC.md#appendix-a-rationale-and-prior-art) compares it with QR Code, Data Matrix, PDF417, Aztec Code, JAB Code, libcimbar and PaperBack.
 
 Status: draft spec, a browser writer and a browser reader. License: [BSD 3-Clause](LICENSE), spec and code.
