@@ -511,6 +511,40 @@ function brotli() {
   return brotliWasm;
 }
 
+// SPEC 9: the symbol as an indexed PNG at 1, 2 or 4 bits per pixel, 3 to 6 times smaller than a canvas PNG in 32 bit RGBA.
+// px pixels per module in a quiet zone of quiet modules, in symbol 0 as holes are; rgb is the [r, g, b] of each palette symbol.
+export async function indexedPng({ W, H, grid, pal }, rgb, px, quiet) {
+  const bits = [1, 2, 4][pal];
+  const [w, h] = [(W + 2 * quiet) * px, (H + 2 * quiet) * px];
+  const stride = 1 + Math.ceil((w * bits) / 8);
+  const raw = new Uint8Array(h * stride); // each row: filter type 0, then the pixels, MSB first
+  for (let y = 0; y < H; y++) {
+    const row = (quiet + y) * px * stride;
+    for (let x = 0; x < W; x++) {
+      const v = grid[y * W + x];
+      for (let p = (quiet + x) * px * bits, end = p + px * bits; v && p < end; p += bits) raw[row + 1 + (p >> 3)] |= v << (8 - bits - (p & 7));
+    }
+    for (let r = 1; r < px; r++) raw.copyWithin(row + r * stride, row, row + stride);
+  }
+  const chunk = (type, data) => {
+    const c = new Uint8Array(12 + data.length);
+    const view = new DataView(c.buffer);
+    view.setUint32(0, data.length);
+    c.set([...type].map((ch) => ch.charCodeAt(0)), 4);
+    c.set(data, 8);
+    view.setUint32(8 + data.length, crc32(c.subarray(4, 8 + data.length)));
+    return c;
+  };
+  const ihdr = new Uint8Array(13);
+  const view = new DataView(ihdr.buffer);
+  view.setUint32(0, w);
+  view.setUint32(4, h);
+  ihdr.set([bits, 3], 8); // color type 3, indexed; compression, filter and interlace method 0
+  const idat = await pipe(raw, new CompressionStream("deflate")); // zlib, as IDAT needs
+  const parts = [[137, 80, 78, 71, 13, 10, 26, 10], chunk("IHDR", ihdr), chunk("PLTE", rgb.flat()), chunk("IDAT", idat), chunk("IEND", [])];
+  return new Blob(parts.map((p) => Uint8Array.from(p)), { type: "image/png" });
+}
+
 export async function compress(bytes, codec) {
   if (codec === 2) return (await brotli()).compress(bytes, { quality: 11 });
   return codec ? pipe(bytes, new CompressionStream(CODECS[codec])) : bytes;
@@ -819,6 +853,25 @@ export async function selfTest() {
   let flipped = 0;
   sym.kind.forEach((k, i) => k === 0 && flipped++ % 100 === 0 && (sym.grid[i] ^= 1));
   check(hex((await decodeGrid(sym.grid, sym.W, sym.H)).decoded) === hex(text), "LDPC repairs 1% module errors");
+  // SPEC 9: the indexed PNG holds every module at px pixels per module, in a quiet zone of symbol 0, with valid CRCs
+  for (const [pal, px] of [[0, 3], [1, 1], [2, 5]]) {
+    const [W, H, quiet, size, bits] = [13, 7, 2, PALETTE_SIZES[pal], [1, 2, 4][pal]];
+    const grid = scramblerBytes(W * H).map((b) => b % size);
+    const png = new Uint8Array(await (await indexedPng({ W, H, grid, pal }, Array.from({ length: size }, (_, i) => [i, i, i]), px, quiet)).arrayBuffer());
+    const u32 = (at) => new DataView(png.buffer).getUint32(at);
+    const at = 8 + 25 + 12 + 3 * size; // the IDAT chunk, after the signature, IHDR and PLTE
+    const raw = await pipe(png.subarray(at + 8, at + 8 + u32(at)), new DecompressionStream("deflate"));
+    const [w, h] = [(W + 2 * quiet) * px, (H + 2 * quiet) * px];
+    const stride = 1 + Math.ceil((w * bits) / 8);
+    let ok = raw.length === h * stride && crc32(png.subarray(at + 4, png.length - 16)) === u32(png.length - 16);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const [mx, my] = [Math.floor(x / px) - quiet, Math.floor(y / px) - quiet];
+        const want = mx >= 0 && mx < W && my >= 0 && my < H ? grid[my * W + mx] : 0;
+        ok &&= raw[y * stride] === 0 && ((raw[y * stride + 1 + ((x * bits) >> 3)] >> (8 - bits - ((x * bits) & 7))) & ((1 << bits) - 1)) === want;
+      }
+    check(ok, `indexed PNG, palette code ${pal}, ${px} px per module`);
+  }
   console.log(`selfTest: ${n + 1} round trips done, ${flipped / 100 | 0} flipped modules repaired`);
 }
 

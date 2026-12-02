@@ -275,13 +275,13 @@
   Up to 3 holes for logos, text or art cost no error correction.</p>
   <p>Use it where QR Code runs out of room: to put a file into an image, to show data on a screen to a phone camera, or to print a file on paper.
   The writer and reader above run in your browser, and <a href="https://github.com/ddelange/tessera/blob/main/python/tessera.py">python/tessera.py</a> is an independent reference with a command line.
-  The <a href="SPEC.html">specification</a> is a draft under the BSD 3-Clause license.</p>
+  The <a href="SPEC.html">specification</a> is a draft under the <a href="https://github.com/ddelange/tessera/blob/main/LICENSE">BSD 3-Clause license</a>.</p>
   <h2>Compared with other 2D codes</h2>
   <div class="scroll">
     <table class="compare">
       <thead><tr><th>Symbology</th><th>Largest symbol</th><th>Colors</th><th>Error correction</th><th>Used for</th></tr></thead>
       <tbody>
-        <tr><td>Tessera, draft</td><td>2<sup>32</sup> − 1 modules per side, up to about 131 KB from one 12 MP photo</td><td>2 or 3 levels of one ink, or 8 colors</td><td>LDPC, Reed-Solomon below 4096 data bits</td><td>files and large data on screens, paper and photos</td></tr>
+        <tr><td>Tessera</td><td>2<sup>32</sup> − 1 modules per side, about 730 KB per A4 page at 600 dpi, up to about 131 KB from one 12 MP photo</td><td>2 or 3 levels of one ink, or 8 colors</td><td>LDPC, Reed-Solomon below 4096 data bits</td><td>files and large data on screens, paper and photos</td></tr>
         <tr><td>QR Code, ISO/IEC 18004</td><td>177 × 177 modules, 2953 bytes</td><td>mono</td><td>Reed-Solomon</td><td>short URLs, read by every phone camera</td></tr>
         <tr><td>Data Matrix, ISO/IEC 16022</td><td>144 × 144 modules, 1556 bytes</td><td>mono</td><td>Reed-Solomon</td><td>parts marking, GS1 labels on medicines</td></tr>
         <tr><td>PDF417, ISO/IEC 15438</td><td>1850 text characters or 2710 digits</td><td>mono</td><td>Reed-Solomon</td><td>driver's licenses, boarding passes</td></tr>
@@ -307,6 +307,8 @@
   <p>The camera sets the limit, not the format.
   In 8 colors at E25, one 12 MP photo on a tripod holds up to about 131 KB, a 4K video frame about 68 KB and a 1080p frame about 17 KB: best cases, as handheld captures need more pixels per module.
   A lossless image read at 1 pixel per module holds far more: an 8000 × 6000 symbol in 8 colors carries about 13 MB.
+  Printed in black and white at 600 dpi with 2 dots per module, the density PaperBack uses, an A4 page holds about 730 KB at E25, scanned at 900 dpi.
+  In theory one symbol of 2<sup>32</sup> − 1 modules per side holds exabytes, and the length fields of at most 8 bytes cap the payload at 2<sup>56</sup> − 1 bytes, about 72 PB.
   QR Code holds at most 2953 bytes.</p>
   <h3>Can a logo go in the symbol without costing error correction?</h3>
   <p>Yes.
@@ -315,7 +317,7 @@
   <h3>How does Tessera compare with JAB Code?</h3>
   <p>JAB Code is the closest prior art: 4 or 8 colors, LDPC and rectangles, capped at 145 modules per side, beyond which it docks secondary symbols.
   A Tessera symbol stays one symbol at any size.
-  JAB Code is an ISO standard with an LGPL reference implementation, and Tessera is a draft under the BSD 3-Clause license.</p>
+  JAB Code is an ISO standard with an LGPL reference implementation, and Tessera is a draft under the <a href="https://github.com/ddelange/tessera/blob/main/LICENSE">BSD 3-Clause license</a>.</p>
   <h3>Can it move a file from a screen to a phone, or keep a file on paper?</h3>
   <p>Yes, one symbol per capture: show the symbol on a screen or print it, then scan it or take a photo with the reader.
   Screens show it best at a whole number of pixels per module, and the 8 colors print as solid overprints without halftoning.
@@ -582,7 +584,8 @@ async function render(sym) {
     ctx.drawImage(logo, bx + (bw - logo.width * scale) / 2, by + (bh - logo.height * scale) / 2, logo.width * scale, logo.height * scale);
   });
   // ponytail: encodes both formats on every change, encode only the chosen one if big symbols get slow
-  const png = await canvas.convertToBlob({ type: "image/png" });
+  // A logo brings in its own colors, so only a symbol without one fits an indexed PNG.
+  const png = sym.logos.some(Boolean) ? await canvas.convertToBlob({ type: "image/png" }) : await T.indexedPng(sym, rgb, px, quiet);
   const lossless = webpOk ? await canvas.convertToBlob({ type: "image/webp", quality: 1 }) : null; // quality 1 is lossless
   const webp = lossless?.type === "image/webp" ? lossless : null;
   const preview = $("preview");
