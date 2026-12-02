@@ -79,7 +79,7 @@
   .nudge button { padding: .375rem .5rem; }
   .hole .drop label { flex-direction: row; font-size: .75rem; font-weight: 400; }
   .preview { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 18rem; padding: 1rem; overflow: auto; border: 1px solid var(--border); border-radius: .75rem; background: var(--field); }
-  .preview img { max-width: 100%; height: auto; image-rendering: pixelated; }
+  .preview img { width: 100%; max-height: 35rem; object-fit: contain; image-rendering: pixelated; }
   .err { margin: 0; padding: .75rem 1rem; border-radius: .5rem; background: var(--err-bg); color: var(--err); font-size: .875rem; }
   table { width: 100%; border-collapse: collapse; font-size: .875rem; }
   td { padding: .375rem .5rem; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
@@ -401,7 +401,7 @@ async function render(sym) {
   const preview = $("preview");
   URL.revokeObjectURL(preview.src);
   preview.src = await imageUrl(webp ?? png, fileName(sym, webp ? "webp" : "png"));
-  preview.style.width = `${Math.max(canvas.width, Math.min(560, 16 * canvas.width))}px`; // display only, the image keeps px
+  preview.style.aspectRatio = `${canvas.width} / ${canvas.height}`; // the box follows the shape, not px: display only, the image keeps px
   return { px, width: canvas.width, height: canvas.height, png, webp };
 }
 
