@@ -843,11 +843,11 @@ def file_content(data: bytes, name: str | None, media_type: str | None) -> Conte
     """7.1: the kind of a file as the writer picks it.
 
     Without a media type, or with only application/octet-stream, UTF-8 without NUL bytes is text.
-    Otherwise it is typed when the media type is printable ASCII, else binary.
+    Otherwise it is typed when the media type is printable ASCII and not application/octet-stream, which binary says already.
     """
     if media_type in (None, '', 'application/octet-stream') and is_utf8(data):
         return Content(1, data, name)
-    if media_type and len(media_type) < 256 and re.fullmatch('[!-~]+', media_type):
+    if media_type and media_type != 'application/octet-stream' and len(media_type) < 256 and re.fullmatch('[!-~]+', media_type):
         return Content(2, data, name, media_type)
     return Content(0, data, name)
 

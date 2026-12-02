@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 ddelange
 # SPDX-License-Identifier: BSD-3-Clause
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.14"
 # ///
 """Compute the SPEC.md symbol layout, payload capacity and random error tolerance.
 

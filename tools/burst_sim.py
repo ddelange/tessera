@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 ddelange
 # SPDX-License-Identifier: BSD-3-Clause
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.14"
 # dependencies = ["numpy"]
 # ///
 """Compare byte to block interleavers under 2D burst damage on the SPEC.md layout, at E25.

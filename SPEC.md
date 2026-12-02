@@ -449,7 +449,7 @@ Readers:
 - MUST NOT open `javascript:`, `data:`, `file:` or `intent:` URIs.
 - SHOULD warn about bidirectional control characters and mixed script hostnames in text.
 - MUST NOT execute binary payloads; they MAY offer to save them.
-- MUST NOT use a payload name as a path: before saving under it, they MUST replace `/`, `\`, control characters and bidirectional control characters, so a name like `invoice\u202Efdp.exe` cannot pose as a PDF.
+- MUST NOT use a payload name as a path: before saving under it, they MUST replace `/`, `\`, control characters (U+0000 to U+001F and U+007F to U+009F) and bidirectional control characters (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), so a name like `invoice\u202Efdp.exe` cannot pose as a PDF, and MUST NOT save under `.` or `..`.
 
 ## 11. Conformance
 

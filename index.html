@@ -273,7 +273,7 @@ function payload() {
   if (!file) return { kind: 1, name, decoded: T.payload({ kind: 1, name, body: new TextEncoder().encode($("text").value) }), label: `${named}UTF-8 text` };
   // a file the browser has no type for, such as source code, is text when it is UTF-8 without NUL bytes
   if ((!file.type || file.type === "application/octet-stream") && isUtf8(file.bytes)) return { kind: 1, name, decoded: T.payload({ kind: 1, name, body: file.bytes }), label: `${named}UTF-8 text` };
-  const typed = file.type.length < 256 && /^[\x21-\x7e]+$/.test(file.type);
+  const typed = file.type !== "application/octet-stream" && file.type.length < 256 && /^[\x21-\x7e]+$/.test(file.type); // binary says octet-stream already
   const kind = typed ? 2 : 0;
   return { kind, name, decoded: T.payload({ kind, name, type: file.type, body: file.bytes }), label: `${named}${typed ? `typed, ${file.type}` : "binary"}` };
 }
@@ -874,7 +874,7 @@ function showRead(out, ms) {
     : Object.assign(document.createElement("p"), { className: "hint", textContent: `No preview for ${type}: download it.` });
   $("content").replaceChildren(el);
   // SPEC 10: a stored name is no path, and bidirectional controls cannot flip its extension
-  const name = out.name?.replace(/[\/\\\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "_");
+  const name = out.name?.replace(/[\/\\\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "_").replace(/^\.\.?$/, "tessera");
   const dot = name?.lastIndexOf(".") ?? -1;
   const sub = type.split(";")[0];
   $("rname").value = name ? (dot > 0 ? name.slice(0, dot) : name) : "tessera";
