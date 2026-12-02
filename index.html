@@ -65,9 +65,20 @@
   .aspect button[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 35%, transparent); }
   #aspect { width: calc(15ch + 1.25rem + 2px); padding: .25rem .625rem; font-size: .8125rem; line-height: 1.25; }
   #aspect:not(:placeholder-shown) { border-color: var(--accent); }
-  #holeopts { grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); }
-  #holeopts .drop { grid-column: 1 / -1; }
-  #holeopts .drop label { flex-direction: row; font-size: .75rem; font-weight: 400; }
+  .holes { display: flex; flex-direction: column; gap: .5rem; }
+  .holes > div:first-child { display: flex; align-items: center; gap: .5rem; }
+  .holes > div:first-child button, .hole summary button { padding: .25rem .5rem; }
+  .lbl { font-size: .875rem; font-weight: 500; color: var(--muted); }
+  .hint { margin: 0; font-size: .75rem; color: var(--faint); }
+  .hole { padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .75rem; }
+  .hole summary { display: flex; align-items: center; gap: .5rem; list-style: none; color: var(--text); }
+  .hole summary::-webkit-details-marker { display: none; }
+  .hole summary::before { content: "▸"; color: var(--faint); }
+  .hole[open] summary::before { content: "▾"; }
+  .hole summary .remove { margin-left: auto; }
+  .hole .fields { margin-top: .75rem; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); }
+  .hole .drop { grid-column: 1 / -1; }
+  .hole .drop label { flex-direction: row; font-size: .75rem; font-weight: 400; }
   .preview { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 18rem; padding: 1rem; overflow: auto; border: 1px solid var(--border); border-radius: .75rem; background: var(--field); }
   .preview img { max-width: 100%; height: auto; image-rendering: pixelated; }
   .err { margin: 0; padding: .75rem 1rem; border-radius: .5rem; background: var(--err-bg); color: var(--err); font-size: .875rem; }
@@ -128,29 +139,17 @@
         </div>
         <div class="stack">
           <label>Error correction <select id="level"><option value="0">E6: screens, scans</option><option value="1">E12: clean print</option><option value="2" selected>E25: everyday use</option><option value="3">E50: rough, outdoors</option></select></label>
-          <label class="check" title="Raise the error correction while the symbol keeps its size"><input type="checkbox" id="boost" checked> higher while the size allows</label>
+          <label class="check" title="Raise the error correction while the symbol keeps its size"><input type="checkbox" id="boost" checked> higher if it fits</label>
         </div>
       </div>
       <div class="aspect">
         <div><label for="aspect">Aspect ratio</label><button id="flip" title="Swap portrait and landscape" aria-label="Swap portrait and landscape"><svg viewBox="0 0 24 24"><path d="M8 3 4 7l4 4M4 7h16m-4 14 4-4-4-4m4 4H4"/></svg></button></div>
         <div id="chips"><input type="text" id="aspect" placeholder="custom: 1.85 or 5:4"></div>
       </div>
-      <label class="check"><input type="checkbox" id="hole" checked> Hole for a logo, sized in % of the shorter side, trimmed to the logo</label>
-      <div class="fields" id="holeopts">
-        <div class="drop" id="logodrop">
-          <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
-          <p id="logoinfo">delange.png</p>
-          <button id="clearlogo" aria-label="Remove the logo" title="Remove the logo"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-          <div class="row"><label><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>Choose Image<input type="file" id="logo" accept="image/*" hidden></label></div>
-        </div>
-        <label>Hole width % <input type="number" id="hw" value="55" min="1" max="100"></label>
-        <label>Hole height % <input type="number" id="hh" value="55" min="1" max="100"></label>
-        <label>Center x % <input type="number" id="hx" value="50" min="0" max="100"></label>
-        <label>Center y % <input type="number" id="hy" value="50" min="0" max="100"></label>
-      </div>
-      <div class="fields">
-        <label>Pixels per module <input type="number" id="px" value="1" min="1" max="64"></label>
-        <label>Quiet zone, modules <input type="number" id="quiet" value="1" min="1" max="32"></label>
+      <div class="holes">
+        <div><span class="lbl">Holes for logos</span><button type="button" id="addhole"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add hole</button></div>
+        <p class="hint">Up to 3, sized in % of the shorter side and trimmed to their image, at most a quarter of the symbol together.</p>
+        <div id="holes"></div>
       </div>
     </div>
   </section>
@@ -160,6 +159,12 @@
     <p class="err" id="error" hidden></p>
     <table id="stats"></table>
     <details><summary>Details</summary><table id="more"></table></details>
+    <div class="controls">
+      <div class="fields">
+        <label>Pixels per module <input type="number" id="px" value="1" min="1" max="64"></label>
+        <label>Quiet zone, modules <input type="number" id="quiet" value="1" min="1" max="32"></label>
+      </div>
+    </div>
     <div class="buttons">
       <button id="download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download .png</button>
       <button id="webpdl" hidden><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download .webp</button>
@@ -169,6 +174,23 @@
 </main>
 <footer>Made with ❤️ by <a href="https://github.com/ddelange">ddelange</a> · Open source (<a href="https://github.com/ddelange/tessera/blob/main/LICENSE">BSD-3</a>)</footer>
 <div id="status" role="status" hidden></div>
+<template id="holetpl">
+  <details class="hole" open>
+    <summary><span class="title"></span><button type="button" class="remove" aria-label="Remove this hole" title="Remove this hole"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></summary>
+    <div class="fields">
+      <div class="drop">
+        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+        <p class="info"></p>
+        <button type="button" class="clear" aria-label="Remove the image" title="Remove the image" hidden><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        <div class="row"><label><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>Choose Image<input type="file" accept="image/*" hidden></label></div>
+      </div>
+      <label>Width % <input type="number" class="w" min="1" max="100"></label>
+      <label>Height % <input type="number" class="h" min="1" max="100"></label>
+      <label>Center x % <input type="number" class="x" min="0" max="100"></label>
+      <label>Center y % <input type="number" class="y" min="0" max="100"></label>
+    </div>
+  </details>
+</template>
 
 <script type="module">
 import * as T from "./tessera.js";
@@ -178,7 +200,7 @@ const P8 = ["#ffffff", "#ffff00", "#ff00ff", "#ff0000", "#00ffff", "#00ff00", "#
 const MAX_SIDE = 16384; // browser canvas limit
 const fmt = (n) => n.toLocaleString("en-US");
 let file = null;
-let logo = null;
+const holes = []; // { el, logo, name, clear }, in the order of the rows
 let current = null;
 let pxAuto = true; // until the user types a pixels per module value
 let webpOk = false; // the browser encodes lossless WebP, see webpLossless()
@@ -204,48 +226,61 @@ function parseAspect(s) {
   return r;
 }
 
-// Hole width and height are fractions of the shorter side, so equal values make a square hole.
+// Hole sizes are fractions of the shorter side, so equal values make a square; centers are fractions of W and H.
 function holeSpec(aspect) {
-  if (!$("hole").checked) return null;
-  let [w, h, x, y] = ["hw", "hh", "hx", "hy"].map((id) => Number($(id).value) / 100);
-  if (!(w > 0 && h > 0)) throw new Error("hole width and height must be above 0%");
-  // A hole may cover a quarter of the symbol (SPEC 4.5): a bigger one shrinks to 24%, in its shape, leaving room for rounding to modules
-  const k = Math.min(1, Math.sqrt(0.24 / (w * Math.min(1, 1 / aspect) * h * Math.min(1, aspect))));
-  [w, h] = [w * k, h * k];
-  const [fw, fh] = [w * Math.min(1, 1 / aspect), h * Math.min(1, aspect)]; // as fractions of W and H
-  if (x - fw / 2 < 0.02 || x + fw / 2 > 0.98 || y - fh / 2 < 0.02 || y + fh / 2 > 0.98) throw new Error("hole must stay inside the symbol, away from the edges");
-  return { w, h, x, y };
+  const [ax, ay] = [Math.min(1, 1 / aspect), Math.min(1, aspect)]; // the shorter side as a fraction of W and of H
+  const specs = holes.map((hole, i) => {
+    const [w, h, x, y] = [".w", ".h", ".x", ".y"].map((c) => Number(hole.el.querySelector(c).value) / 100);
+    if (!(w > 0 && h > 0)) throw new Error(`hole ${i + 1}: width and height must be above 0%`);
+    return { n: i + 1, logo: hole.logo, w, h, x, y };
+  });
+  // Holes may cover a quarter of the symbol together (SPEC 4.5): bigger ones shrink to 24% in their shapes, leaving room for rounding to modules
+  const k = Math.min(1, Math.sqrt(0.24 / specs.reduce((a, s) => a + s.w * ax * s.h * ay, 0)));
+  for (const s of specs) {
+    [s.w, s.h] = [s.w * k, s.h * k];
+    const [fw, fh] = [s.w * ax, s.h * ay];
+    if (s.x - fw / 2 < 0.02 || s.x + fw / 2 > 0.98 || s.y - fh / 2 < 0.02 || s.y + fh / 2 > 0.98) throw new Error(`hole ${s.n} must stay inside the symbol, away from the edges`);
+    s.box = [s.x - fw / 2, s.y - fh / 2, s.x + fw / 2, s.y + fh / 2];
+  }
+  for (const a of specs)
+    for (const b of specs)
+      if (a.n < b.n && a.box[0] < b.box[2] && b.box[0] < a.box[2] && a.box[1] < b.box[3] && b.box[1] < a.box[3]) throw new Error(`holes ${a.n} and ${b.n} overlap`);
+  return specs;
 }
 
-function holesFor(W, H, hole) {
-  if (!hole) return [];
+function holesFor(W, H, specs) {
   const S = Math.min(W, H);
-  let hw = Math.max(1, Math.round(S * hole.w));
-  let hh = Math.max(1, Math.round(S * hole.h));
-  // Trims the hole to the logo's shape, inside the 1 module margin of SPEC 4.5
-  if (logo && hw > 2 && hh > 2) {
-    const ar = logo.width / logo.height;
-    if ((hw - 2) / (hh - 2) > ar) hw = Math.max(3, Math.round((hh - 2) * ar) + 2);
-    else hh = Math.max(3, Math.round((hw - 2) / ar) + 2);
-  }
-  return [[Math.round(W * hole.x - hw / 2), Math.round(H * hole.y - hh / 2), hw, hh]];
+  return specs
+    .map((s) => {
+      let hw = Math.max(1, Math.round(S * s.w));
+      let hh = Math.max(1, Math.round(S * s.h));
+      // Trims the hole to its image's shape, inside the 1 module margin of SPEC 4.5
+      if (s.logo && hw > 2 && hh > 2) {
+        const ar = s.logo.width / s.logo.height;
+        if ((hw - 2) / (hh - 2) > ar) hw = Math.max(3, Math.round((hh - 2) * ar) + 2);
+        else hh = Math.max(3, Math.round((hw - 2) / ar) + 2);
+      }
+      return { rect: [Math.round(W * s.x - hw / 2), Math.round(H * s.y - hh / 2), hw, hh], logo: s.logo, n: s.n };
+    })
+    .sort((a, b) => a.rect[1] - b.rect[1] || a.rect[0] - b.rect[0]); // SPEC 4.5 sorts hole records by y, then x
 }
 
 // Smallest H (W follows from the aspect ratio) whose capacity fits the content stream (SPEC 9).
-function fit(length, pal, level, aspect, hole) {
+function fit(length, pal, level, aspect, specs) {
   let lastError = null;
   const at = (H) => {
     const W = Math.round(H * aspect);
-    const holes = holesFor(W, H, hole);
+    const hs = holesFor(W, H, specs);
+    const rects = hs.map((h) => h.rect);
     try {
-      const L = T.layout(W, H, holes, pal);
-      return T.dataCapacity(L.M, pal, level) >= length ? { W, H, holes, M: L.M } : null;
+      const L = T.layout(W, H, rects, pal);
+      return T.dataCapacity(L.M, pal, level) >= length ? { W, H, holes: rects, logos: hs.map((h) => h.logo), ns: hs.map((h) => h.n), M: L.M } : null;
     } catch (e) {
-      lastError = e;
+      lastError = new Error(e.message.replace(/hole (\d)/, (_, k) => `hole ${hs[k - 1]?.n ?? k}`)); // layout() counts holes in sorted order
       return null;
     }
   };
-  const min = T.minSide(pal, hole ? 1 : 0);
+  const min = T.minSide(pal, specs.length);
   const bitsPerModule = [1, 1.5, 3][pal] * (1 - 2 ** level / 16);
   const limit = Math.min(2 ** 26, Math.max(8 * min, 2 * Math.ceil(Math.sqrt((length * 8) / bitsPerModule / aspect))));
   let lo = Math.max(min, Math.ceil(min / aspect)) - 1;
@@ -272,10 +307,12 @@ function colors(pal) {
   return ["#ffffff", midTone(ink), ink];
 }
 
-// ponytail: best effort, enough pixels per module to draw the logo at its own size, at most 10 and within a 1024 px image
+// ponytail: best effort, enough pixels per module to draw every image at its own size, at most 10 and within a 1024 px image
 function logoPx(sym, quiet) {
-  const [, , w, h] = sym.holes[0];
-  const need = Math.ceil(Math.max(logo.width / (w - 2), logo.height / (h - 2)));
+  const need = Math.max(...sym.holes.map(([, , w, h], i) => {
+    const logo = sym.logos[i];
+    return logo ? Math.ceil(Math.max(logo.width / (w - 2), logo.height / (h - 2))) : 1;
+  }));
   return Math.max(1, Math.min(need, 10, Math.floor(1024 / (Math.max(sym.W, sym.H) + 2 * quiet))));
 }
 
@@ -297,7 +334,7 @@ async function render(sym) {
   const { W, H, grid, kind, pal } = sym;
   const quiet = Math.max(1, Number($("quiet").value) || 1);
   let px = Math.max(1, Number($("px").value) || 1);
-  if (pxAuto) px = logo && sym.holes.length ? logoPx(sym, quiet) : 1;
+  if (pxAuto) px = sym.logos.some(Boolean) ? logoPx(sym, quiet) : 1;
   px = Math.min(px, Math.floor(MAX_SIDE / (Math.max(W, H) + 2 * quiet)));
   if (px < 1) throw new Error("symbol too large for a browser canvas");
   if (pxAuto) $("px").value = px;
@@ -316,14 +353,14 @@ async function render(sym) {
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(off, quiet * px, quiet * px, W * px, H * px);
-  if (logo)
-    for (const [x, y, w, h] of sym.holes) {
-      const [bx, by, bw, bh] = [(x + quiet + 1) * px, (y + quiet + 1) * px, (w - 2) * px, (h - 2) * px];
-      if (bw <= 0 || bh <= 0) continue;
-      const scale = Math.min(bw / logo.width, bh / logo.height);
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(logo, bx + (bw - logo.width * scale) / 2, by + (bh - logo.height * scale) / 2, logo.width * scale, logo.height * scale);
-    }
+  sym.holes.forEach(([x, y, w, h], i) => {
+    const logo = sym.logos[i];
+    const [bx, by, bw, bh] = [(x + quiet + 1) * px, (y + quiet + 1) * px, (w - 2) * px, (h - 2) * px];
+    if (!logo || bw <= 0 || bh <= 0) return;
+    const scale = Math.min(bw / logo.width, bh / logo.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(logo, bx + (bw - logo.width * scale) / 2, by + (bh - logo.height * scale) / 2, logo.width * scale, logo.height * scale);
+  });
   // ponytail: encodes both formats on every change, encode only the chosen one if big symbols get slow
   const png = await canvas.convertToBlob({ type: "image/png" });
   const lossless = webpOk ? await canvas.convertToBlob({ type: "image/webp", quality: 1 }) : null; // quality 1 is lossless
@@ -368,7 +405,11 @@ async function build() {
   $("inkhex").textContent = $("ink").value;
   $("mid").style.background = midTone($("ink").value);
   syncChips();
-  $("holeopts").hidden = !$("hole").checked;
+  holes.forEach((hole, i) => {
+    const v = (c) => hole.el.querySelector(c).value;
+    hole.el.querySelector(".title").textContent = `Hole ${i + 1} · ${hole.name || "empty"} · ${v(".w")} × ${v(".h")}% at ${v(".x")}, ${v(".y")}`;
+  });
+  $("addhole").disabled = holes.length >= 3;
   try {
     const pal = Number($("pal").value);
     const want = Number($("level").value);
@@ -381,7 +422,7 @@ async function build() {
     const f = fit(stream.length, pal, want, aspect, holeSpec(aspect));
     let level = want;
     if ($("boost").checked) while (level < 3 && T.dataCapacity(f.M, pal, level + 1) >= stream.length) level++;
-    const sym = { ...T.encode({ stream, W: f.W, H: f.H, pal, level, holes: f.holes }), holes: f.holes };
+    const sym = { ...T.encode({ stream, W: f.W, H: f.H, pal, level, holes: f.holes }), holes: f.holes, logos: f.logos };
     const { px, width, height, png, webp } = await render(sym);
     const bad = await T.decodeGrid(sym.grid, sym.W, sym.H).then(
       (out) => (out.decoded.length === decoded.length && out.decoded.every((v, i) => v === decoded[i]) ? null : "it decodes to other bytes"),
@@ -397,7 +438,7 @@ async function build() {
       ["Codecs", tried.map(([c, e]) => `${T.CODECS[c]} ${fmt(e.length)}`).join(" · ") + ` → ${T.CODECS[codec]}`],
       ["Content stream", `${fmt(stream.length)} of ${fmt(sym.K)} bytes, ${fmt(sym.B)} ${sym.ldpc ? "LDPC codeword" : "Reed-Solomon block"}${sym.B > 1 ? "s" : ""}`],
       ["Data modules", `${fmt(sym.M)}, ${((100 * sym.M) / (sym.W * sym.H)).toFixed(1)}% of the area, ${["P2", "P3", "P8"][pal]}`],
-      ...f.holes.map((h) => ["Hole", `x ${h[0]} y ${h[1]} w ${h[2]} h ${h[3]} modules`]),
+      ...f.holes.map((h, i) => [`Hole ${f.ns[i]}`, `x ${h[0]} y ${h[1]} w ${h[2]} h ${h[3]} modules`]),
       ["Round trip", bad ? `failed: ${bad}` : "ok, decodes to the payload"],
     ]);
     $("error").textContent = `Round trip failed: ${bad}`;
@@ -424,7 +465,7 @@ const schedule = () => {
   clearTimeout(timer);
   timer = setTimeout(build, 150);
 };
-document.querySelectorAll("input:not([type=file]), select, textarea").forEach((el) => el.addEventListener("input", schedule));
+document.addEventListener("input", (e) => e.target.type !== "file" && schedule()); // also covers hole rows added later
 $("px").addEventListener("input", () => (pxAuto = false));
 
 $("p8row").replaceChildren(...P8.map((c) => Object.assign(document.createElement("i"), { className: "sw", title: c, style: `background: ${c}` })));
@@ -500,33 +541,62 @@ async function decodeLogo(f) {
   return c;
 }
 
-async function setLogo(f) {
-  try {
-    logo = await trimmed(await decodeLogo(f));
-  } catch {
-    return toast(`This browser cannot read ${f.name}, try PNG, JPEG, WebP or SVG`, true);
-  }
-  $("logoinfo").textContent = f.name;
-  $("clearlogo").hidden = false;
+// New holes start at spots clear of the finders, the header bands along the top and right edges and the corner pattern
+const SPOTS = [[50, 50], [15, 50], [50, 88]];
+function addHole({ size = 15, name = "" } = {}) {
+  const el = $("holetpl").content.firstElementChild.cloneNode(true);
+  const taken = ([x, y]) => holes.some((o) => Number(o.el.querySelector(".x").value) === x && Number(o.el.querySelector(".y").value) === y);
+  const [x, y] = SPOTS.find((spot) => !taken(spot)) ?? SPOTS[0];
+  Object.entries({ ".w": size, ".h": size, ".x": x, ".y": y }).forEach(([c, v]) => (el.querySelector(c).value = v));
+  const hole = { el, logo: null, name };
+  const showImage = () => {
+    el.querySelector(".info").textContent = hole.name || "Drag & drop an image, or";
+    el.querySelector(".clear").hidden = !hole.name;
+  };
+  const setImage = async (f) => {
+    try {
+      hole.logo = await trimmed(await decodeLogo(f));
+    } catch {
+      return toast(`This browser cannot read ${f.name}, try PNG, JPEG, WebP or SVG`, true);
+    }
+    hole.name = f.name;
+    showImage();
+    schedule();
+  };
+  hole.clear = () => {
+    [hole.logo, hole.name] = [null, ""];
+    el.querySelector("input[type=file]").value = "";
+    showImage();
+    schedule();
+  };
+  el.querySelector(".clear").addEventListener("click", hole.clear);
+  el.querySelector("input[type=file]").addEventListener("change", (e) => e.target.files[0] && setImage(e.target.files[0]));
+  dropZone(el.querySelector(".drop"), setImage);
+  el.querySelector(".remove").addEventListener("click", (e) => {
+    e.preventDefault(); // a button in <summary> would also fold the row
+    holes.splice(holes.indexOf(hole), 1);
+    el.remove();
+    schedule();
+  });
+  showImage();
+  holes.forEach((o) => (o.el.open = false)); // only the new row stays unfolded
+  holes.push(hole);
+  $("holes").append(el);
   schedule();
+  return hole;
 }
-$("clearlogo").addEventListener("click", () => {
-  logo = null;
-  $("logo").value = "";
-  $("logoinfo").textContent = "Drag & drop a logo image, or";
-  $("clearlogo").hidden = true;
-  schedule();
-});
-$("logo").addEventListener("change", () => $("logo").files[0] && setLogo($("logo").files[0]));
-dropZone($("logodrop"), setLogo);
+$("addhole").addEventListener("click", () => addHole());
+
+const first = addHole({ size: 55, name: "delange.png" });
+const isDefault = () => first.name === "delange.png" && !first.logo; // the user has not picked another image yet
 fetch("https://delange.dev/images/delange.png")
   .then((r) => r.blob())
   .then(createImageBitmap)
   .then(trimmed)
   .then((b) => {
-    logo ??= b; // a logo the user chose first wins
+    if (isDefault()) first.logo = b;
     schedule();
-  }, () => $("clearlogo").click());
+  }, () => isDefault() && first.clear());
 
 function download(blob, ext) {
   if (!blob) return;
