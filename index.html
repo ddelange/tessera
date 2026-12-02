@@ -192,7 +192,7 @@
 </template>
 
 <script type="module">
-import * as T from "./tessera.js";
+const T = await import(`./tessera.js?${Date.parse(document.lastModified)}`); // keyed to this page's deploy, so a fresh page never runs a cached older module
 
 const $ = (id) => document.getElementById(id);
 const P8 = ["#ffffff", "#ffff00", "#ff00ff", "#ff0000", "#00ffff", "#00ff00", "#0000ff", "#000000"];
