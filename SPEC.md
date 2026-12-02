@@ -413,7 +413,7 @@ The first `T` scrambled bits are mapped to data modules in the order of section 
 3. Try the mirrored interpretation when no header decodes.
 4. Read part B, when present, along the timing track. With `W` and `H` known, refine the pitch from the finder distances.
 5. Predict all alignment pattern positions from the finders and the corner pattern, then refine from the nearest known patterns outward, checking each grid index. This handles perspective, lens distortion and non flat surfaces.
-6. Calibrate the palette from the swatches, then track it locally with the data modules themselves (the scrambler makes every color appear everywhere), which handles uneven lighting. For P8, estimate a position offset per color channel, which covers plate misregistration and lateral chromatic aberration.
+6. Calibrate the palette from the swatches, then track it locally with the data modules themselves (the scrambler makes every color appear everywhere), which handles uneven lighting. For P8, give each module the nearest of the 8 calibrated colors in RGB, not a threshold per channel: cameras, and screens filmed by them, mix the channels, so one channel alone does not tell ink from no ink. Also estimate a position offset per color channel, which covers plate misregistration and lateral chromatic aberration.
 7. Give every data bit a confidence from its sampled color. Ambiguous modules and flagged glare or smudges get confidence 0: erasures, which LDPC needs to beat Reed-Solomon on blobs. For Reed-Solomon, a byte with an erased bit is an erased byte.
 8. Unscramble, deinterleave, decode the codewords, parse the content stream, decompress within the decoded length, verify the CRC.
 
@@ -426,7 +426,8 @@ If band A and band B decode to different valid headers, a reader MAY try both; t
 - Writers SHOULD raise the ECC level when the content stream still fits the same `W × H`.
 - Creator tools SHOULD take holes as fractions of the symbol size, so they scale with it, and round them to the hole grid (section 4.5).
 - A symbol for photos SHOULD match the sensor aspect ratio (4:3); screens and projectors suit 16:9.
-- E25 is a sensible default. E6 suits screen captures, scans and lossless images, E12 clean print, E50 rough surfaces and outdoor use.
+- E25 is a sensible default. E6 suits screenshots, scans and lossless images, E12 clean print, E50 rough surfaces, outdoor use and poor cameras.
+- Symbols under 4096 data bits gain the most from a higher level: they decode Reed-Solomon on hard decisions, where one wrong module costs one or two whole bytes.
 - Holes cost only their area and 8 header bytes each, no data parity.
 - Symbols for machines at 1 pixel per module need a lossless image format: PNG allows 2^31 − 1 pixels per side, JPEG and lossy WebP destroy single pixel modules.
 - Screens and projectors SHOULD show the symbol at an integer number of device pixels per module, without resampling.
