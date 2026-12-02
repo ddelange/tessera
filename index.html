@@ -26,7 +26,7 @@
   body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   header { text-align: center; padding: 1.5rem 1rem 1.25rem; }
   header h1 { margin: 0; padding-inline: 3.5rem; font-size: clamp(1.5rem, 1rem + 2vw, 2.25rem); line-height: 1.2; background: linear-gradient(to right, #2563eb, #9333ea, #db2777); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  header p { margin: .5rem auto 0; max-width: 39.4rem; color: var(--muted); } /* breaks after "2 or 3" and "Read" */
+  header p { margin: .5rem auto 0; max-width: 37.9rem; color: var(--muted); } /* breaks after "2 or 3" and "logos." */
   header a { color: var(--accent); }
   main { flex: 1; display: grid; gap: 1.5rem; width: 100%; max-width: 120rem; margin: 0 auto; padding: 0 1rem 1.5rem; }
   .card { min-width: 0; display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; background: var(--card); border-radius: 1rem; box-shadow: 0 10px 15px -3px rgb(0 0 0 / .1), 0 4px 6px -4px rgb(0 0 0 / .1); }
@@ -141,7 +141,7 @@
         <div class="stack">
           <label>Palette <select id="pal"><option value="0">P2, two levels</option><option value="1">P3, three levels</option><option value="2" selected>P8, eight colors</option></select></label>
           <div class="swatches">
-            <label class="check pick" id="inkrow" title="Pick the ink color"><input type="color" id="ink" value="#000000" aria-label="Ink color"> ink <span class="hex" id="inkhex">#000000</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></label>
+            <label class="check pick" id="inkrow" title="Ink #000000, click to pick"><input type="color" id="ink" value="#000000" aria-label="Ink color"> ink<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></label>
             <span id="midrow" title="P3's mid tone, halfway between the ink and white"><i class="sw" id="mid"></i> mid</span>
             <span id="p8row" title="The eight colors of P8 are fixed"></span>
           </div>
@@ -469,7 +469,7 @@ async function build() {
   $("inkrow").hidden = palCode === "2";
   $("midrow").hidden = palCode !== "1";
   $("p8row").hidden = palCode !== "2";
-  $("inkhex").textContent = $("ink").value;
+  $("inkrow").title = `Ink ${$("ink").value}, click to pick`;
   holes.forEach((h) => h.syncTone()); // a tone that follows the ink
   $("mid").style.background = midTone($("ink").value);
   syncChips();
