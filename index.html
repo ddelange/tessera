@@ -59,6 +59,7 @@
   table { width: 100%; border-collapse: collapse; font-size: .875rem; }
   td { padding: .375rem .5rem; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
   td:first-child { width: 9rem; color: var(--muted); }
+  details summary { cursor: pointer; color: var(--muted); font-size: .875rem; }
   .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
   .drop label, button { border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: .5rem; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); cursor: pointer; transition: .15s; }
   .drop label:hover, button:enabled:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
@@ -86,7 +87,12 @@
 <main>
   <section class="card">
     <h2>Payload<small id="count"></small></h2>
-    <textarea id="text" spellcheck="false" aria-label="Payload text">Tessera is an open 2D matrix symbology with no size limit. The limit is the resolution of the camera sensor.</textarea>
+    <textarea id="text" spellcheck="false" aria-label="Payload text">Tessera, an open 2D matrix code with no size limit:
+• the camera sensor is the only cap on capacity
+• any aspect ratio, to fill a 4:3 photo or a 16:9 screen
+• 2 levels, 3 levels or 8 colors per module
+• LDPC error correction and brotli compression
+• holes for logos, and an open BSD licensed spec</textarea>
     <div class="drop" id="drop">
       <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
       <p id="dropinfo">Drag & drop any file instead of text, or</p>
@@ -99,7 +105,7 @@
       <div class="fields">
         <label>Palette <select id="pal"><option value="0">P2, two levels</option><option value="1">P3, three levels</option><option value="2" selected>P8, eight colors</option></select></label>
         <label id="inkrow">Ink color <input type="color" id="ink" value="#000000"></label>
-        <label>Error correction <select id="level"><option value="0" selected>E6, 1/16 parity</option><option value="1">E12, 1/8 parity</option><option value="2">E25, 1/4 parity</option><option value="3">E50, 1/2 parity</option></select></label>
+        <label>Error correction <select id="level"><option value="0" selected>E6: screens, scans</option><option value="1">E12: clean print</option><option value="2">E25: everyday use</option><option value="3">E50: rough, outdoors</option></select></label>
         <label>Aspect ratio <input type="text" id="aspect" value="4:3" placeholder="W:H or 1.85"></label>
       </div>
       <div class="chips" id="chips"></div>
@@ -110,7 +116,7 @@
         <label>Hole height % <input type="number" id="hh" value="24" min="1" max="50"></label>
         <label>Center x % <input type="number" id="hx" value="50" min="0" max="100"></label>
         <label>Center y % <input type="number" id="hy" value="50" min="0" max="100"></label>
-        <div class="drop"><p id="logoinfo">Logo image</p><label><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>Choose Image<input type="file" id="logo" accept="image/*" hidden></label></div>
+        <div class="drop"><p id="logoinfo">delange.png</p><label><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>Choose Image<input type="file" id="logo" accept="image/*" hidden></label></div>
       </div>
       <div class="fields">
         <label>Pixels per module <input type="number" id="px" value="1" min="1" max="64"></label>
@@ -123,6 +129,7 @@
     <div class="preview"><img id="preview" alt="Tessera symbol"></div>
     <p class="err" id="error" hidden></p>
     <table id="stats"></table>
+    <details><summary>Details</summary><table id="more"></table></details>
     <div class="buttons">
       <button id="download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download .png</button>
       <button id="copy"><svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy image</button>
@@ -142,6 +149,7 @@ const fmt = (n) => n.toLocaleString("en-US");
 let file = null;
 let logo = null;
 let current = null;
+let pxAuto = true; // until the user types a pixels per module value
 
 function payload() {
   if (!file) return { kind: 1, decoded: new TextEncoder().encode($("text").value), label: "UTF-8 text" };
@@ -218,13 +226,22 @@ function colors(pal) {
   return ["#ffffff", `#${mid.join("")}`, ink];
 }
 
+// ponytail: best effort, enough pixels per module to draw the logo at its own size, within a 1024 px image
+function logoPx(sym, quiet) {
+  const [, , w, h] = sym.holes[0];
+  const need = Math.ceil(Math.max(logo.width / (w - 2), logo.height / (h - 2)));
+  return Math.max(1, Math.min(need, Math.floor(1024 / (Math.max(sym.W, sym.H) + 2 * quiet))));
+}
+
 // Renders to a PNG shown in an <img>, so the browser's own save, copy and drag work on it.
 async function render(sym) {
   const { W, H, grid, kind, pal } = sym;
   const quiet = Math.max(1, Number($("quiet").value) || 1);
   let px = Math.max(1, Number($("px").value) || 1);
+  if (pxAuto) px = logo && sym.holes.length ? logoPx(sym, quiet) : 1;
   px = Math.min(px, Math.floor(MAX_SIDE / (Math.max(W, H) + 2 * quiet)));
   if (px < 1) throw new Error("symbol too large for a browser canvas");
+  if (pxAuto) $("px").value = px;
 
   const rgb = colors(pal).map((c) => c.slice(1).match(/../g).map((h) => parseInt(h, 16)));
   const off = new OffscreenCanvas(W, H);
@@ -283,28 +300,25 @@ async function build() {
     if ($("boost").checked) while (level < 3 && T.dataCapacity(f.M, pal, level + 1) >= stream.length) level++;
     const sym = { ...T.encode({ stream, W: f.W, H: f.H, pal, level, holes: f.holes }), holes: f.holes };
     const { px, width, height, blob } = await render(sym);
-    const check = await T.decodeGrid(sym.grid, sym.W, sym.H).then(
-      (out) => (out.decoded.length === decoded.length && out.decoded.every((v, i) => v === decoded[i]) ? "ok" : "MISMATCH"),
-      (e) => `FAILED: ${e.message}`,
+    const bad = await T.decodeGrid(sym.grid, sym.W, sym.H).then(
+      (out) => (out.decoded.length === decoded.length && out.decoded.every((v, i) => v === decoded[i]) ? null : "it decodes to other bytes"),
+      (e) => e.message,
     );
     current = { ...sym, blob };
-    const rows = [
-      ["Payload", `${fmt(decoded.length)} bytes, ${label}`],
-      ["Codecs", tried.map(([c, e]) => `${T.CODECS[c]} ${fmt(e.length)}`).join(" · ") + ` → ${T.CODECS[codec]}`],
-      ["Content stream", `${fmt(stream.length)} bytes`],
-      ["Symbol", `${fmt(sym.W)} × ${fmt(sym.H)} modules, ${["P2", "P3", "P8"][pal]}, ${T.LEVELS[level]}${level > want ? ` (raised from ${T.LEVELS[want]})` : ""}`],
-      ["Capacity", `${fmt(sym.K)} bytes, ${((100 * stream.length) / sym.K).toFixed(1)}% used, ${fmt(sym.B)} ${sym.ldpc ? "LDPC codeword" : "Reed-Solomon block"}${sym.B > 1 ? "s" : ""}`],
-      ["Data modules", `${fmt(sym.M)}, ${((100 * sym.M) / (sym.W * sym.H)).toFixed(1)}% of the area`],
-      ["Holes", f.holes.length ? f.holes.map((h) => `x ${h[0]} y ${h[1]} w ${h[2]} h ${h[3]}`).join("; ") : "none"],
+    fill($("stats"), [
+      ["Symbol", `${fmt(sym.W)} × ${fmt(sym.H)} modules, error correction ${T.LEVELS[level]}${level > want ? `, raised from ${T.LEVELS[want]} as it fits` : ""}`],
+      ["Data", `${fmt(decoded.length)} bytes, ${label}${codec ? `, ${fmt(encoded.length)} after ${T.CODECS[codec]}` : ""}, fills ${Math.round((100 * stream.length) / sym.K)}% of the symbol`],
       ["Image", `${fmt(width)} × ${fmt(height)} px, ${px} px per module, ${fmt(blob.size)} bytes`],
-      ["Round trip", check],
-    ];
-    $("stats").replaceChildren(...rows.map(([k, v]) => {
-      const tr = document.createElement("tr");
-      tr.append(...[k, v].map((t) => Object.assign(document.createElement("td"), { textContent: t })));
-      return tr;
-    }));
-    $("error").hidden = true;
+    ]);
+    fill($("more"), [
+      ["Codecs", tried.map(([c, e]) => `${T.CODECS[c]} ${fmt(e.length)}`).join(" · ") + ` → ${T.CODECS[codec]}`],
+      ["Content stream", `${fmt(stream.length)} of ${fmt(sym.K)} bytes, ${fmt(sym.B)} ${sym.ldpc ? "LDPC codeword" : "Reed-Solomon block"}${sym.B > 1 ? "s" : ""}`],
+      ["Data modules", `${fmt(sym.M)}, ${((100 * sym.M) / (sym.W * sym.H)).toFixed(1)}% of the area, ${["P2", "P3", "P8"][pal]}`],
+      ...f.holes.map((h) => ["Hole", `x ${h[0]} y ${h[1]} w ${h[2]} h ${h[3]} modules`]),
+      ["Round trip", bad ? `failed: ${bad}` : "ok, decodes to the payload"],
+    ]);
+    $("error").textContent = `Round trip failed: ${bad}`;
+    $("error").hidden = !bad;
   } catch (e) {
     current = null;
     $("error").textContent = e.message;
@@ -314,12 +328,21 @@ async function build() {
   $("busy").textContent = "";
 }
 
+function fill(table, rows) {
+  table.replaceChildren(...rows.map(([k, v]) => {
+    const tr = document.createElement("tr");
+    tr.append(...[k, v].map((t) => Object.assign(document.createElement("td"), { textContent: t })));
+    return tr;
+  }));
+}
+
 let timer;
 const schedule = () => {
   clearTimeout(timer);
   timer = setTimeout(build, 150);
 };
 document.querySelectorAll("input:not([type=file]), select, textarea").forEach((el) => el.addEventListener("input", schedule));
+$("px").addEventListener("input", () => (pxAuto = false));
 
 $("chips").replaceChildren(...["1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "2:1", "1:2", "4:1", "1:4"].map((r) => {
   const b = Object.assign(document.createElement("button"), { textContent: r });
@@ -356,10 +379,18 @@ drop.addEventListener("drop", (e) => {
 
 $("logo").addEventListener("change", async () => {
   const f = $("logo").files[0];
-  logo = f ? await createImageBitmap(f) : null;
-  $("logoinfo").textContent = f ? f.name : "Logo image";
+  if (!f) return;
+  logo = await createImageBitmap(f);
+  $("logoinfo").textContent = f.name;
   schedule();
 });
+fetch("delange.png")
+  .then((r) => r.blob())
+  .then(createImageBitmap)
+  .then((b) => {
+    logo ??= b; // a logo the user chose first wins
+    schedule();
+  }, () => ($("logoinfo").textContent = "Logo image"));
 
 $("download").addEventListener("click", () => {
   if (!current) return;
