@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 ddelange
 # SPDX-License-Identifier: BSD-3-Clause
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.14"  # imports python/tessera.py
 # dependencies = ["brotli>=1.2", "numpy"]  # brotli only because python/tessera.py imports it
 # ///
 """Reed-Solomon (SPEC 7.2 to 7.6) against a QC LDPC code with soft min-sum decoding, on P2 symbols (SPEC open question 1).

@@ -13,6 +13,7 @@ Status: draft spec, a browser writer and a browser reader. License: [BSD 3-Claus
   [sw.js](sw.js) serves the current symbol from Cache Storage at a URL that ends in .png or .webp, so open in new tab and save as get a file name.
   `vendor/brotli-wasm/` holds the `pkg.web` build and license of [brotli-wasm](https://github.com/httptoolkit/brotli-wasm) 3.0.1: the wasm unmodified, the glue through `npx esbuild@0.24.2 --minify --format=esm` with a license header. Upgrade it by replacing those files.
 - [python/tessera.py](python/tessera.py): independent reference writer and grid reader with full error correction, written from SPEC.md alone. `make test` checks it against [vectors/](vectors/).
+  Its CLI writes a file into a PNG or lossless WebP symbol and reads such images back: `python/tessera.py write --format webp file.pdf > tessera.webp`, then `python/tessera.py read tessera.webp` saves file.pdf.
 - [tools/capacity.py](tools/capacity.py): layout, capacity and random error tolerance from the spec, as code.
 - [tools/compression_bench.py](tools/compression_bench.py): codec comparison on barcode sized payloads.
 - [tools/burst_sim.py](tools/burst_sim.py): interleaver comparison under 2D burst damage.
