@@ -517,6 +517,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 ## Appendix A. Rationale and prior art
 
 - **QR Code (ISO/IEC 18004):** capped at 177 × 177 modules, no color, a logo eats error correction, URL era encoding modes, selectable masks that every writer must evaluate.
+- **Data Matrix (ISO/IEC 16022, ECC 200):** up to 144 × 144 modules and 1556 bytes, mono, Reed-Solomon, square or a few small rectangles; the code of parts marking and of GS1 labels on medicines.
 - **rMQR (ISO/IEC 23941) and DMRE (ISO/IEC 21471):** rectangular QR and Data Matrix variants, small sizes only.
 - **Han Xin (ISO/IEC 20830):** up to 189 × 189 modules, mono.
 - **JAB Code (ISO/IEC 23634, free as BSI TR-03137, LGPL reference implementation):** the closest prior art: 4 or 8 colors (up to 256 in the BSI profile), LDPC, rectangles. Capped at 145 modules per side, with docked secondary symbols beyond that, and almost no reader support. A better format does not get adopted by itself: the reader story in the README matters more.
