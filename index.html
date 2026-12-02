@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <!-- The browser blocks every request to another host than delange.dev, which serves the default logo, so nothing typed here can leave the page -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://delange.dev">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; connect-src 'self' https://delange.dev">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tessera 2D code writer</title>
-<meta name="description" content="Write Tessera symbols: an open 2D matrix code with no size limit, in one ink color with 2 or 3 tones or in 8 colors, brotli compressed, with holes for logos. Your data never leaves your browser.">
+<meta name="description" content="Write and read Tessera symbols: an open 2D matrix code with no size limit, in one ink color with 2 or 3 tones or in 8 colors, brotli compressed, with holes for logos. Your data never leaves your browser.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Cpath d='M3 9h18M3 15h18M9 3v18M15 3v18'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -28,6 +28,9 @@
   header h1 { margin: 0; padding-inline: 3.5rem; font-size: clamp(1.5rem, 1rem + 2vw, 2.25rem); line-height: 1.2; background: linear-gradient(to right, #2563eb, #9333ea, #db2777); -webkit-background-clip: text; background-clip: text; color: transparent; }
   header p { margin: .5rem auto 0; max-width: 37.9rem; color: var(--muted); } /* breaks after "2 or 3" and "logos." */
   header a { color: var(--accent); }
+  .switch { display: inline-flex; gap: 0; margin-top: .75rem; padding: .1875rem; border-radius: 999px; font-size: .875rem; }
+  .switch span { padding: .25rem 1rem; border-radius: 999px; transition: .15s; }
+  .switch[aria-checked=false] span:first-child, .switch[aria-checked=true] span:last-child { background: color-mix(in srgb, var(--accent) 35%, transparent); }
   main { flex: 1; display: grid; gap: 1.5rem; width: 100%; max-width: 120rem; margin: 0 auto; padding: 0 1rem 1.5rem; }
   .card { min-width: 0; display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; background: var(--card); border-radius: 1rem; box-shadow: 0 10px 15px -3px rgb(0 0 0 / .1), 0 4px 6px -4px rgb(0 0 0 / .1); }
   .card > h2 { margin: 0; display: flex; align-items: center; gap: .5rem; font-size: 1.25rem; }
@@ -87,6 +90,14 @@
   .hole .drop label { flex-direction: row; font-size: .75rem; font-weight: 400; }
   .preview { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 18rem; padding: 1rem; overflow: auto; border: 1px solid var(--border); border-radius: .75rem; background: var(--field); }
   .preview img { width: 100%; max-height: 35rem; object-fit: contain; image-rendering: pixelated; }
+  #viewer img, #viewer video { width: 100%; max-height: 35rem; object-fit: contain; image-rendering: auto; }
+  .box { min-height: 18rem; max-height: 35rem; padding: 1rem; overflow: auto; border: 1px solid var(--border); border-radius: .75rem; background: var(--field); }
+  .box pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .875rem/1.5 ui-monospace, Menlo, monospace; }
+  .box img, .box video { display: block; max-width: 100%; max-height: 33rem; margin: 0 auto; }
+  .box audio { width: 100%; }
+  .name { display: flex; }
+  .name input { flex: 1; min-width: 0; padding: .5rem 1rem; border: 1px solid var(--border); border-radius: .75rem 0 0 .75rem; background: var(--card); color: inherit; font: inherit; }
+  .name span { padding: .5rem 1rem; border: 1px solid var(--border); border-left: 0; border-radius: 0 .75rem .75rem 0; background: var(--field); color: var(--muted); font-size: .875rem; }
   .err { margin: 0; padding: .75rem 1rem; border-radius: .5rem; background: var(--err-bg); color: var(--err); font-size: .875rem; }
   table { width: 100%; border-collapse: collapse; font-size: .875rem; }
   td { padding: .375rem .5rem; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
@@ -95,7 +106,7 @@
   summary::-webkit-details-marker { display: none; }
   summary::before { content: "▶"; font-size: .625rem; color: var(--faint); transition: transform .15s; }
   details[open] > summary::before { transform: rotate(90deg); }
-  .buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .5rem; }
+  .buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem; }
   .drop label, button { border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: .5rem; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); cursor: pointer; transition: .15s; }
   .drop label:hover, button:enabled:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
   button { display: flex; align-items: center; justify-content: center; gap: .375rem; padding: .625rem .75rem; font-family: inherit; font-size: .8125rem; line-height: 1.25; }
@@ -116,10 +127,11 @@
 <body>
 <a class="corner" href="https://github.com/ddelange/tessera" aria-label="View source on GitHub"><svg viewBox="0 0 250 250" aria-hidden="true"><path d="M0 0l115 115h15l12 27 108 108V0z"/><path class="octo" d="M128 109c-15-9-9-19-9-19 3-7 2-11 2-11-1-7 3-2 3-2 4 5 2 11 2 11-3 10 5 15 9 16"/><path class="octo" d="M115 115s4 2 5 0l14-14c3-2 6-3 8-3-8-11-15-24 2-41 5-5 10-7 16-7 1-2 3-7 12-11 0 0 5 3 7 16 4 2 8 5 12 9s7 8 9 12c14 3 17 7 17 7-4 8-9 11-11 11 0 6-2 11-7 16-16 16-30 10-41 2 0 3-1 7-5 11l-12 11c-1 1 1 5 1 5z"/></svg></a>
 <header>
-  <h1>Tessera 2D code writer</h1>
+  <h1 id="title">Tessera 2D code writer</h1>
+  <button id="mode" role="switch" aria-checked="false" aria-label="Reader" class="switch"><span>Writer</span><span>Reader</span></button>
   <p>An open 2D matrix code with no size limit: any aspect ratio, one ink color in 2 or 3 tones or 8 colors, LDPC error corrected, brotli compressed, with holes for logos. Read the <a href="https://github.com/ddelange/tessera/blob/main/SPEC.md">spec</a>. <strong>Your data never leaves your browser.</strong></p>
 </header>
-<main>
+<main id="writer">
   <section class="card">
     <h2>Payload<small id="count"></small><span class="history"><button id="undo" title="Undo (⌘Z, Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button id="redo" title="Redo (⇧⌘Z, Ctrl+Y)" aria-label="Redo" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button></span></h2>
     <textarea id="text" spellcheck="false" aria-label="Payload text">Tessera, an open 2D matrix code:
@@ -179,6 +191,36 @@
     </div>
   </section>
 </main>
+<main id="reader" hidden>
+  <section class="card">
+    <h2>Scan<small id="rbusy"></small></h2>
+    <div class="preview" id="viewer"><video id="video" playsinline muted hidden></video><img id="shot" alt="The image that was read" hidden><p class="hint" id="aim">Point the camera at a Tessera symbol, or choose a photo or a saved symbol.</p></div>
+    <div class="drop" id="rdrop">
+      <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+      <p>Drag & drop or paste an image, or</p>
+      <div class="row">
+        <label><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>Choose Image<input type="file" id="rfile" accept="image/*" hidden></label>
+        <button id="camera"><svg viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg><span>Use Camera</span></button>
+      </div>
+    </div>
+    <p class="hint">Large symbols read best from a photo: Choose Image can take one.</p>
+    <p class="err" id="rerror" hidden></p>
+    <table id="rstats"></table>
+  </section>
+  <section class="card">
+    <h2>Content<small id="rcount"></small></h2>
+    <div class="box" id="content"><p class="hint">The content of the symbol shows here.</p></div>
+    <div class="stack">
+      <label class="lbl" for="rname">File name</label>
+      <div class="name"><input id="rname" value="tessera" placeholder="Enter file name" spellcheck="false"><span id="rext">.txt</span></div>
+    </div>
+    <div class="buttons">
+      <button id="save" disabled><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span>Download</span></button>
+      <button id="rcopy" hidden><svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy text</button>
+      <button id="open" hidden><svg viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open link</button>
+    </div>
+  </section>
+</main>
 <footer>Made with ❤️ by <a href="https://github.com/ddelange">ddelange</a> · Open source (<a href="https://github.com/ddelange/tessera/blob/main/LICENSE">BSD-3</a>)</footer>
 <div id="status" role="status" hidden></div>
 <template id="holetpl">
@@ -198,7 +240,8 @@
 </template>
 
 <script type="module">
-const T = await import(`./tessera.js?${Date.parse(document.lastModified)}`); // keyed to this page's deploy, so a fresh page never runs a cached older module
+const key = Date.parse(document.lastModified); // keyed to this page's deploy, so a fresh page never runs a cached older module
+const [T, R] = await Promise.all([import(`./tessera.js?${key}`), import(`./reader.js?${key}`)]);
 
 const $ = (id) => document.getElementById(id);
 const P8 = ["#ffffff", "#ffff00", "#ff00ff", "#ff0000", "#00ffff", "#00ff00", "#0000ff", "#000000"];
@@ -534,7 +577,7 @@ const schedule = () => {
   clearTimeout(timer);
   timer = setTimeout(build, 150);
 };
-document.addEventListener("input", (e) => e.target.type !== "file" && schedule()); // also covers hole rows added later
+document.addEventListener("input", (e) => e.target.type !== "file" && e.target.closest("#writer") && schedule()); // also covers hole rows added later
 $("px").addEventListener("input", () => (pxAuto = false));
 
 $("p8row").replaceChildren(...P8.map((c) => Object.assign(document.createElement("i"), { className: "sw", title: c, style: `background: ${c}` })));
@@ -692,7 +735,7 @@ function addHole({ name = "", logo = null, x, y, s, tone = "", tint = "#000000",
 $("addhole").addEventListener("click", () => addHole());
 
 // Undo and redo walk snapshots of every setting and hole, taken after each build and before each step.
-const fields = () => [...document.querySelectorAll("main [id]:is(input:not([type=file]), select, textarea)")];
+const fields = () => [...document.querySelectorAll("#writer [id]:is(input:not([type=file]), select, textarea)")];
 const snapshot = () => {
   const values = fields().map((e) => (e.type === "checkbox" ? e.checked : e.value));
   const hs = holes.map(({ x, y, s, name, logo, tone, tint, linked, el }) => ({ x, y, s, name, logo, tone, tint, linked, open: el.open }));
@@ -730,7 +773,7 @@ $("undo").addEventListener("click", () => step(-1));
 $("redo").addEventListener("click", () => step(1));
 document.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
-  if (!(e.metaKey || e.ctrlKey) || e.altKey || !(k === "z" || (k === "y" && e.ctrlKey))) return;
+  if ($("writer").hidden || !(e.metaKey || e.ctrlKey) || e.altKey || !(k === "z" || (k === "y" && e.ctrlKey))) return;
   e.preventDefault(); // also in the text fields, so one history covers everything
   step(k === "y" || e.shiftKey ? 1 : -1);
 });
@@ -793,6 +836,167 @@ webpLossless()
     webpOk = ok;
     build();
   });
+
+// Reader: an image file, a pasted or dropped image, or live camera frames until one decodes.
+const EXT = { "text/plain": "txt", "image/jpeg": "jpg", "image/svg+xml": "svg", "text/markdown": "md", "application/octet-stream": "bin", "audio/mpeg": "mp3", "text/javascript": "js" };
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+let found = null; // { bytes, type, text } of the last read
+let contentUrl = "";
+function showRead(out, ms) {
+  const { kind, decoded } = out;
+  const type = kind === 2 ? new TextDecoder().decode(decoded.subarray(1, 1 + decoded[0])) : kind === 1 ? "text/plain;charset=utf-8" : "application/octet-stream";
+  const bytes = kind === 2 ? decoded.subarray(1 + decoded[0]) : decoded;
+  let text = null;
+  if (kind === 1 || /^text\/|^application\/(json|xml)\b|\+(json|xml)\b/.test(type)) {
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {} // typed as text, but not UTF-8: no preview
+  }
+  found = { bytes, type, text };
+  // Only previews that run nothing: text as text, images in <img> (SVG scripts never run there), audio and video
+  URL.revokeObjectURL(contentUrl);
+  contentUrl = text === null && /^(image|audio|video)\//.test(type) ? URL.createObjectURL(new Blob([bytes], { type })) : "";
+  const el = text !== null ? Object.assign(document.createElement("pre"), { textContent: text })
+    : type.startsWith("image/") ? Object.assign(document.createElement("img"), { src: contentUrl, alt: `The ${type} image in the symbol` })
+    : /^(audio|video)\//.test(type) ? Object.assign(document.createElement(type.split("/")[0]), { src: contentUrl, controls: true })
+    : Object.assign(document.createElement("p"), { className: "hint", textContent: `No preview for ${type}: download it.` });
+  $("content").replaceChildren(el);
+  const sub = type.split(";")[0];
+  $("rext").textContent = `.${kind === 1 ? "txt" : EXT[sub] ?? sub.split("/")[1]?.match(/^[a-z0-9]+/)?.[0] ?? "bin"}`;
+  $("save").lastChild.textContent = `Download ${$("rext").textContent}`;
+  $("save").disabled = false;
+  $("rcopy").hidden = text === null;
+  // SPEC 10: a link shows in full above, and opens only on this click; only http and https
+  const link = text?.trim();
+  $("open").hidden = !(link && /^https?:\/\/\S+$/i.test(link) && URL.canParse?.(link) !== false);
+  $("open").title = link ?? "";
+  $("rcount").textContent = `${fmt(bytes.length)} bytes`;
+  fill($("rstats"), [
+    ["Symbol", `${fmt(out.W)} × ${fmt(out.H)} modules, ${["P2", "P3", "P8"][out.pal]}, error correction ${T.LEVELS[out.level]}${out.holes.length ? `, ${out.holes.length} hole${out.holes.length > 1 ? "s" : ""}` : ""}${out.mirrored ? ", mirror image" : ""}`],
+    ["Content", `${fmt(bytes.length)} bytes, ${kind === 2 ? type : T.KINDS[kind]}${out.codec ? `, ${T.CODECS[out.codec]} compressed` : ""}`],
+    ...(text !== null && BIDI.test(text) ? [["Warning", "the text holds bidirectional control characters, which can make it read differently than it is"]] : []),
+    ["Read", `in ${fmt(Math.round(ms))} ms, ${out.patterns} alignment patterns found`],
+  ]);
+  $("rerror").hidden = true;
+}
+function readError(message) {
+  $("rerror").textContent = message;
+  $("rerror").hidden = false;
+}
+async function readFrame(img) {
+  const t0 = performance.now();
+  const out = await R.readImage(img);
+  showRead(out, performance.now() - t0);
+  return out;
+}
+const grab = (source, w, h) => {
+  const ctx = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(source, 0, 0, w, h);
+  return ctx;
+};
+function showShot(blob) {
+  URL.revokeObjectURL($("shot").src);
+  $("shot").onload = () => ($("shot").style.imageRendering = $("shot").naturalWidth < $("shot").clientWidth ? "pixelated" : "auto"); // crisp modules when a saved symbol is enlarged
+  $("shot").src = URL.createObjectURL(blob);
+  [$("shot").hidden, $("aim").hidden] = [false, true];
+}
+
+async function readFile(f) {
+  stopCamera();
+  $("rbusy").textContent = "reading…";
+  try {
+    const bmp = await createImageBitmap(f).catch(() => {
+      throw new Error(`This browser cannot open ${f.name || "this image"}: try PNG, JPEG or WebP`);
+    });
+    const scale = Math.min(1, Math.sqrt(2 ** 25 / (bmp.width * bmp.height))); // ponytail: at most 32 MP, the pixels of larger photos are mostly blur
+    const [w, h] = [Math.round(bmp.width * scale), Math.round(bmp.height * scale)];
+    showShot(f);
+    await new Promise((r) => setTimeout(r)); // paint before the work
+    await readFrame(grab(bmp, w, h).getImageData(0, 0, w, h));
+  } catch (e) {
+    readError(e.message);
+  }
+  $("rbusy").textContent = "";
+}
+$("rfile").addEventListener("change", () => $("rfile").files[0] && readFile($("rfile").files[0]));
+dropZone($("rdrop"), readFile);
+document.addEventListener("paste", (e) => {
+  const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
+  if (!$("reader").hidden && f) readFile(f);
+});
+
+// ponytail: frames decode on the main thread, one at a time; move readImage to a worker if the page stutters on phones
+let cam = null;
+async function startCamera() {
+  $("rerror").hidden = true;
+  try {
+    cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  } catch (e) {
+    return readError(`No camera: ${e.message}`);
+  }
+  const video = $("video");
+  video.srcObject = cam;
+  [video.hidden, $("shot").hidden, $("aim").hidden] = [false, true, true];
+  $("camera").lastChild.textContent = "Stop Camera";
+  await video.play().catch(() => {});
+  const stream = cam;
+  while (cam === stream) {
+    if (video.readyState >= 2 && video.videoWidth) {
+      const ctx = grab(video, video.videoWidth, video.videoHeight);
+      try {
+        await readFrame(ctx.getImageData(0, 0, video.videoWidth, video.videoHeight));
+        if (cam !== stream) break; // stopped while this frame was read
+        stopCamera(); // the camera closes on the first symbol that decodes
+        showShot(await ctx.canvas.convertToBlob({ type: "image/jpeg", quality: 0.9 }));
+        navigator.vibrate?.(80);
+        break;
+      } catch (e) {
+        $("rbusy").textContent = cam === stream ? `scanning: ${e.message}` : "";
+      }
+    }
+    await new Promise((r) => setTimeout(r, 30));
+  }
+}
+function stopCamera() {
+  if (!cam) return;
+  cam.getTracks().forEach((t) => t.stop());
+  cam = null;
+  $("video").srcObject = null;
+  $("video").hidden = true;
+  if ($("shot").hidden) $("aim").hidden = false;
+  $("camera").lastChild.textContent = "Use Camera";
+  $("rbusy").textContent = "";
+}
+$("camera").hidden = !navigator.mediaDevices?.getUserMedia;
+$("camera").addEventListener("click", () => (cam ? stopCamera() : startCamera()));
+document.addEventListener("visibilitychange", () => document.hidden && stopCamera());
+
+$("save").addEventListener("click", () => {
+  if (!found) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([found.bytes], { type: found.type }));
+  a.download = `${$("rname").value.trim() || "tessera"}${$("rext").textContent}`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast(`Downloaded "${a.download}"`);
+});
+$("rcopy").addEventListener("click", () => navigator.clipboard.writeText(found?.text ?? "").then(() => toast("Copied the text"), (e) => toast(`Copy failed: ${e.message}`, true)));
+$("open").addEventListener("click", () => window.open($("open").title, "_blank", "noopener,noreferrer"));
+
+// The switch in the header: writer on the left, reader on the right; #reader opens the page as a reader
+function setMode(reader) {
+  [$("writer").hidden, $("reader").hidden] = [reader, !reader];
+  $("mode").setAttribute("aria-checked", reader);
+  $("title").textContent = document.title = `Tessera 2D code ${reader ? "reader" : "writer"}`;
+  if (!reader) stopCamera();
+}
+$("mode").addEventListener("click", () => {
+  const reader = $("reader").hidden;
+  history.replaceState(null, "", reader ? "#reader" : location.pathname + location.search);
+  setMode(reader);
+});
+addEventListener("hashchange", () => setMode(location.hash === "#reader"));
+setMode(location.hash === "#reader");
 </script>
 </body>
 </html>

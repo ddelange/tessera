@@ -1,4 +1,4 @@
-// Tessera symbology, SPEC.md v0.5: layout, encoder, and a grid decoder without error correction yet.
+// Tessera symbology, SPEC.md v0.5: layout, encoder, and a grid decoder with error correction.
 // Self test: node tessera.js
 
 export const PALETTE_SIZES = [2, 3, 8]; // palette code -> number of symbols
@@ -40,13 +40,64 @@ export function rsParity(data, p) {
   return rem;
 }
 
-function rsValid(codeword, p) {
-  for (let i = 0; i < p; i++) {
-    let s = 0;
-    for (const c of codeword) s = mul(s, EXP[i]) ^ c;
-    if (s) return false;
+const syndromes = (cw, p) => Array.from({ length: p }, (_, j) => cw.reduce((s, c) => mul(s, EXP[j]) ^ c, 0));
+const rsValid = (cw, p) => !syndromes(cw, p).some(Boolean);
+const div = (a, b) => (a ? EXP[(LOG[a] + 255 - LOG[b]) % 255] : 0);
+const pmul = (a, b) => {
+  const r = new Array(a.length + b.length - 1).fill(0);
+  a.forEach((u, i) => b.forEach((w, j) => (r[i + j] ^= mul(u, w))));
+  return r;
+};
+const peval = (poly, x) => poly.reduceRight((y, c) => mul(y, x) ^ c, 0); // lowest degree first
+
+// SPEC 7.2, 7.3.2: errors and erasures decoding (Forney syndromes, Berlekamp-Massey, Chien, Forney), 2e + s <= p.
+// Returns the corrected codeword, or null. erasures: distinct byte positions.
+export function rsDecode(cw, p, erasures = []) {
+  const n = cw.length;
+  const syn = syndromes(cw, p);
+  if (!syn.some(Boolean)) return [...cw];
+  const s = erasures.length;
+  if (s > p) return null;
+  const X = (i) => EXP[n - 1 - i]; // locator of position i
+  const inv = (i) => EXP[(256 - n + i) % 255];
+  let gamma = [1];
+  for (const i of erasures) gamma = pmul(gamma, [1, X(i)]);
+  const u = pmul(syn, gamma).slice(s, p);
+  let [sigma, b, L] = [[1], [1], 0];
+  for (let r = 0; r < u.length; r++) {
+    let d = 0;
+    for (let i = 0; i < Math.min(sigma.length, r + 1); i++) d ^= mul(sigma[i], u[r - i]);
+    b = [0, ...b];
+    if (!d) continue;
+    const t = [...sigma, ...new Array(Math.max(0, b.length - sigma.length)).fill(0)];
+    b.forEach((c, i) => (t[i] ^= mul(d, c)));
+    if (2 * L <= r) [b, L] = [sigma.map((c) => div(c, d)), r + 1 - L];
+    sigma = t;
   }
-  return true;
+  if (2 * L + s > p) return null;
+  const lam = pmul(sigma, gamma);
+  while (lam.length > 1 && !lam[lam.length - 1]) lam.pop();
+  const pos = [];
+  for (let i = 0; i < n; i++) if (!peval(lam, inv(i))) pos.push(i);
+  if (pos.length !== lam.length - 1) return null;
+  const omega = pmul(syn, lam).slice(0, p);
+  const dlam = lam.map((c, i) => (i % 2 ? c : 0)).slice(1); // formal derivative
+  const out = [...cw];
+  for (const i of pos) {
+    const den = peval(dlam, inv(i));
+    if (!den) return null;
+    out[i] ^= mul(X(i), div(peval(omega, inv(i)), den));
+  }
+  return rsValid(out, p) ? out : null;
+}
+
+// SPEC 8.2: band A, then band B, then both combined. Bytes are -1 when erased; where the copies differ, the byte is erased.
+function* rsCandidates(a, b, p) {
+  const both = a.map((v, i) => (v < 0 ? b[i] : b[i] < 0 || b[i] === v ? v : -1));
+  for (const cw of [a, b, both]) {
+    const r = rsDecode(cw.map((v) => Math.max(v, 0)), p, cw.flatMap((v, i) => (v < 0 ? [i] : [])));
+    if (r) yield r;
+  }
 }
 
 export function scramblerBytes(n) {
@@ -451,36 +502,120 @@ export async function compress(bytes, codec) {
   return codec ? pipe(bytes, new CompressionStream(CODECS[codec])) : bytes;
 }
 
-// ponytail: no output cap, fine for checking our own symbols; the camera reader must stop at the declared decoded length (SPEC 7.1)
-async function decompress(bytes, codec) {
-  if (codec === 2) return (await brotli()).decompress(bytes);
-  return codec ? pipe(bytes, new DecompressionStream(CODECS[codec])) : bytes;
+export const LIMIT = 16 << 20; // SPEC 10, 11: this reader's bound on the decoded payload
+
+// SPEC 7.1: exactly one complete stream that decodes to n bytes; stops as soon as the output runs past n.
+async function decompress(bytes, codec, n) {
+  if (!codec) {
+    if (bytes.length !== n) throw new Error("decoded length mismatch");
+    return bytes;
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  const put = (chunk) => {
+    if (at + chunk.length > n) throw new Error("payload decodes to more than its declared length");
+    out.set(chunk, at);
+    at += chunk.length;
+  };
+  if (codec === 2) {
+    const { DecompressStream, BrotliStreamResultCode: Code } = await brotli();
+    const ds = new DecompressStream(); // without the large window extension
+    for (let input = bytes; ; ) {
+      const r = ds.decompress(input, Math.min(1 << 20, n + 1 - at));
+      put(r.buf);
+      input = input.subarray(r.input_offset);
+      if (r.code === Code.ResultSuccess && !input.length) break;
+      if (r.code !== Code.NeedsMoreOutput) throw new Error("brotli payload is not one complete stream");
+    }
+  } else {
+    // DecompressionStream rejects truncated input and trailing bytes
+    const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(CODECS[codec])).getReader();
+    for (let r; !(r = await reader.read()).done; ) {
+      try {
+        put(r.value);
+      } catch (e) {
+        reader.cancel();
+        throw e;
+      }
+    }
+  }
+  if (at !== n) throw new Error("decoded length mismatch");
+  return out;
 }
 
-// Decode a symbol grid (W*H palette symbols). LDPC data is corrected; a damaged header or Reed-Solomon data still throws.
-export async function decodeGrid(grid, W, H, iterations = 50) {
+// SPEC 6, 8.2: header part A from 8 bytes of band A and of band B; yields every valid reading.
+export function* partA(a, b) {
+  for (const r of rsCandidates(a, b, 4)) {
+    const [pal, level, nh] = [(r[0] >> 4) & 3, (r[0] >> 2) & 3, r[0] & 3];
+    const [w, h] = [(r[1] << 4) | (r[2] >> 4), ((r[2] & 15) << 8) | r[3]];
+    if (r[0] >> 6 === 1 && pal !== 3 && !w === !h) yield { pal, level, nh, W: w, H: h, wide: !w };
+  }
+}
+
+// SPEC 6, 8.2: the header of a W x H grid of palette symbols, nonzero header modules read as 1, 255 for an erased module.
+export function readHeader(grid, W, H) {
+  if (W < 25 || H < 25) throw new Error("grid below 25 x 25 modules");
   const sc = scramblerBytes(headerLength(true, 3));
-  const band = (n) => Uint8Array.from({ length: n }, (_, i) => {
+  const band = (k, lo, hi) => Array.from({ length: hi - lo }, (_, n) => {
+    const i = lo + n;
     let v = 0;
-    for (let b = 0; b < 8; b++) v = (v << 1) | (grid[b * W + 8 + i] ? 1 : 0);
+    for (let b = 0; b < 8; b++) {
+      const g = k ? grid[(8 + i) * W + W - 8 + b] : grid[b * W + 8 + i];
+      if (g === 255) return -1; // SPEC 8.7: a byte with an erased bit is an erased byte
+      v = (v << 1) | (g ? 1 : 0);
+    }
     return v ^ sc[i];
   });
-  let hb = band(8);
-  if (!rsValid(hb, 4) || hb[0] >> 6 !== 1) throw new Error("header part A invalid");
-  const [pal, level, nh] = [(hb[0] >> 4) & 3, (hb[0] >> 2) & 3, hb[0] & 3];
-  const [w, h] = [(hb[1] << 4) | (hb[2] >> 4), ((hb[2] & 15) << 8) | hb[3]];
-  const wide = w === 0 && h === 0;
-  hb = band(headerLength(wide, nh));
-  if (hb.length > 8 && !rsValid(hb.subarray(8), (hb.length - 8) / 2)) throw new Error("header part B invalid");
-  const [hw, hh] = wide ? [readU32(hb, 8), readU32(hb, 12)] : [w, h];
-  if (pal === 3 || hw !== W || hh !== H || wide !== isWide(W, H)) throw new Error("header does not match the grid");
-  const [ux, uy] = holeGrid(W, H);
-  const off = wide ? 16 : 8;
-  const holes = Array.from({ length: nh }, (_, i) => [ux, uy, ux, uy].map((u, f) => hb[off + 4 * i + f] * u));
+  for (const a of partA(band(0, 0, 8), band(1, 0, 8))) {
+    if (a.wide !== isWide(W, H) || (!a.wide && (a.W !== W || a.H !== H))) continue;
+    const N = headerLength(a.wide, a.nh);
+    if (N + 17 > Math.min(W, H)) continue;
+    let holes = [];
+    if (N > 8) {
+      const p = (N - 8) / 2;
+      const [ux, uy] = holeGrid(W, H);
+      holes = null;
+      for (const b of rsCandidates(band(0, 8, N), band(1, 8, N), p)) {
+        if (a.wide && (readU32(b, 0) !== W || readU32(b, 4) !== H)) continue;
+        const d = b.slice(a.wide ? 8 : 0, p);
+        holes = Array.from({ length: a.nh }, (_, k) => [ux, uy, ux, uy].map((u, f) => d[4 * k + f] * u));
+        break;
+      }
+      if (!holes) continue;
+    }
+    try {
+      layout(W, H, holes, a.pal); // SPEC 4.3, 4.5
+    } catch {
+      continue;
+    }
+    return { pal: a.pal, level: a.level, holes };
+  }
+  throw new Error("no header decodes");
+}
 
+const transposed = (grid, W, H) => Uint8Array.from({ length: W * H }, (_, i) => grid[(i % H) * W + Math.floor(i / H)]);
+
+// Decode a W x H grid of palette symbols, 255 or any symbol outside the palette for an erased module (SPEC 5).
+// Tries the transposed grid, a mirror image, when no header decodes (SPEC 8.3, 11). Throws when the data does not decode.
+export async function decodeGrid(grid, W, H, iterations = 50, header) {
+  if (!header) {
+    try {
+      header = readHeader(grid, W, H);
+    } catch {
+      const t = transposed(grid, W, H);
+      try {
+        header = readHeader(t, H, W);
+      } catch {
+        throw new Error("no header decodes, also not mirrored");
+      }
+      return { ...(await decodeGrid(t, H, W, iterations, header)), mirrored: true };
+    }
+  }
+  const { pal, level, holes } = header;
   const L = layout(W, H, holes, pal);
   const order = dataOrder(L);
   const T = totalBits(L.M, pal);
+  if (dataCapacity(L.M, pal, level) < 7) throw new Error("symbol has no room for a content stream");
   const bits = new Uint8Array(T);
   const erased = new Uint8Array(T); // symbols outside the palette and invalid P3 pairs (SPEC 5)
   for (let m = 0; m < L.M && pal !== 1; m++) {
@@ -512,36 +647,54 @@ export async function decodeGrid(grid, W, H, iterations = 50) {
       for (let b = 0; b < cw.k && at < 8 * K; b++, at++) stream[at >> 3] |= info[b] << (7 - (at & 7));
     });
   } else {
-    if (erased.includes(1)) throw new Error("erasures in Reed-Solomon data need the reader's decoder");
-    const sb = new Uint8Array(Math.ceil(T / 8));
-    bits.forEach((v, t) => (sb[t >> 3] |= v << (7 - (t & 7))));
-    const bl = blocks(Math.floor(T / 8), level);
-    const codewords = bl.map(([n]) => new Uint8Array(n));
+    const C = Math.floor(T / 8);
+    const sb = new Uint8Array(C);
+    const sbErased = new Uint8Array(C); // SPEC 8.7: a byte with an erased bit is an erased byte
+    for (let t = 0; t < 8 * C; t++) {
+      sb[t >> 3] |= bits[t] << (7 - (t & 7));
+      sbErased[t >> 3] |= erased[t];
+    }
+    const bl = blocks(C, level);
+    const codewords = bl.map(([n]) => [new Array(n), []]);
     let r = 0;
-    for (let j = 0; j < (bl[0]?.[0] ?? 0); j++) for (let i = 0; i < bl.length; i++) if (j < bl[i][0]) codewords[i][j] = sb[r++];
+    for (let j = 0; j < (bl[0]?.[0] ?? 0); j++)
+      for (let i = 0; i < bl.length; i++)
+        if (j < bl[i][0]) {
+          codewords[i][0][j] = sb[r];
+          if (sbErased[r++]) codewords[i][1].push(j);
+        }
     stream = [];
-    codewords.forEach((cw, i) => {
-      if (!rsValid(cw, bl[i][1])) throw new Error(`block ${i} has errors`);
-      stream.push(...cw.subarray(0, bl[i][0] - bl[i][1]));
+    codewords.forEach(([cw, er], i) => {
+      const fixed = rsDecode(cw, bl[i][1], er);
+      if (!fixed) throw new Error(`Reed-Solomon block ${i} of ${bl.length} does not decode`);
+      stream.push(...fixed.slice(0, bl[i][0] - bl[i][1]));
     });
   }
 
   let pos = 1;
   const readLeb = () => {
     let v = 0;
-    for (let shift = 1, b = 0x80; b & 0x80; shift *= 128) v += ((b = stream[pos++]) & 0x7f) * shift;
-    return v;
+    for (let k = 0; k < 8; k++) {
+      if (pos >= stream.length) throw new Error("content stream longer than capacity");
+      const c = stream[pos++];
+      v += (c & 0x7f) * 128 ** k;
+      if (c & 0x80) continue;
+      if (k && !c) throw new Error("length not in minimal LEB128");
+      return v;
+    }
+    throw new Error("length longer than 8 bytes");
   };
   const [codec, kind] = [stream[0] >> 6, (stream[0] >> 4) & 3];
   if (codec === 3 || kind === 3 || stream[0] & 0x0f) throw new Error("reserved content byte value");
   const encLen = readLeb();
   const decLen = readLeb();
   if (pos + encLen + 4 > stream.length) throw new Error("content stream longer than capacity");
-  const decoded = await decompress(Uint8Array.from(stream.slice(pos, pos + encLen)), codec);
-  if (decoded.length !== decLen) throw new Error("decoded length mismatch");
+  if (decLen > LIMIT) throw new Error(`payload of ${decLen} bytes, above this reader's limit of ${LIMIT}`);
+  const decoded = await decompress(Uint8Array.from(stream.slice(pos, pos + encLen)), codec, decLen);
   const crc = stream.slice(pos + encLen, pos + encLen + 4).reduce((c, b) => c * 256 + b, 0);
   if (crc !== crc32(decoded)) throw new Error("CRC mismatch");
   if (kind === 1) new TextDecoder("utf-8", { fatal: true }).decode(decoded);
+  if (kind === 2 && !(decoded.length > decoded[0] && decoded.subarray(1, 1 + decoded[0]).every((c) => c < 128))) throw new Error("typed payload without an ASCII media type");
   return { pal, level, holes, codec, kind, decoded };
 }
 
@@ -582,6 +735,41 @@ export async function selfTest() {
     const out = await decodeGrid(sym.grid, sym.W, sym.H);
     check(hex(out.decoded) === hex(url) && hex(out.holes.flat()) === hex(holes.flat()), `round trip ${W}x${length}`);
     n++;
+  }
+  // Reed-Solomon corrects e errors and s erasures when 2e + s <= p
+  const R = scramblerBytes(1 << 20);
+  let ri = 0;
+  const rnd = (k) => (R[ri++] * 256 + R[ri++]) % k;
+  for (let t = 0; t < 300; t++) {
+    const n = 2 + rnd(254);
+    const p = 1 + rnd(n - 1);
+    const data = Array.from({ length: n - p }, () => rnd(256));
+    const cw = [...data, ...rsParity(data, p)];
+    const s = rnd(p + 1);
+    const e = rnd(Math.floor((p - s) / 2) + 1);
+    const idx = [];
+    for (let i; idx.length < s + e; ) if (!idx.includes((i = rnd(n)))) idx.push(i);
+    const bad = cw.map((v, i) => (idx.indexOf(i) < 0 ? v : idx.indexOf(i) < s ? rnd(256) : v ^ (1 + rnd(255))));
+    check(hex(rsDecode(bad, p, idx.slice(0, s)) ?? []) === hex(cw), `Reed-Solomon n ${n} p ${p} s ${s} e ${e}`);
+  }
+  // SPEC 7.1: decoding stops past the declared length, and rejects truncated streams and trailing bytes
+  const zeros = new Uint8Array(1 << 16);
+  for (const codec of [1, 2]) {
+    const z = await compress(zeros, codec);
+    for (const [bytes, length, why] of [[z, 1000, "more than"], [z.subarray(0, z.length - 1), zeros.length, ""], [Uint8Array.from([...z, 0]), zeros.length, ""]]) {
+      const err = await decompress(bytes, codec, length).then(() => "", (e) => e.message || "rejected");
+      check(err && err.includes(why), `${CODECS[codec]} bomb, truncation and trailing bytes: ${err}`);
+    }
+    check((await decompress(z, codec, zeros.length)).length === zeros.length, `${CODECS[codec]} decodes`);
+  }
+  // Every test vector decodes (SPEC 11): damaged, both bands, mirrored
+  if (typeof process !== "undefined") {
+    const fs = await import("node:fs");
+    for (const v of JSON.parse(fs.readFileSync(new URL("vectors/vectors.json", import.meta.url)))) {
+      const out = await decodeGrid(Uint8Array.from(v.grid.join(""), Number), v.W, v.H);
+      check(hex(out.decoded).replaceAll(" ", "") === v.decoded && out.kind === v.kind && out.codec === v.codec, `vector ${v.name}`);
+      n++;
+    }
   }
   for (const [nb, mb] of [[48, 3], [48, 6], [24, 6], [24, 12]])
     for (let Z = Math.ceil(4096 / nb); Z <= Math.ceil(8192 / nb); Z++) ldpcBlocks(nb, mb, Z); // throws when a column needs more than 65536 draws

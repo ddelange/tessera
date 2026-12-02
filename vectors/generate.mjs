@@ -33,7 +33,7 @@ for (const [name, W, H, pal, level, holes, codec, kind, decoded] of clean) {
 }
 
 // Damaged copies stay decodable: Reed-Solomon damage within the bounds of SPEC 7.2,
-// LDPC damage checked by decoding it here within 10 iterations (the JS decoder reads band A only and no mirrored grids).
+// LDPC damage checked by decoding it here within 10 iterations; tessera.js selfTest decodes every vector.
 const variant = async (base, damage, change) => {
   const v = vectors.find((x) => x.name === base);
   const grid = Uint8Array.from(v.grid);

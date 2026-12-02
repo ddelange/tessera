@@ -2,10 +2,10 @@
 
 An open 2D matrix symbology with no size limit: rectangular, 2 level, 3 level or 8 color, LDPC error corrected, brotli compressed, with declared holes for logos.
 
-Status: draft spec and a browser writer. License: [BSD 3-Clause](LICENSE), spec and code.
+Status: draft spec, a browser writer and a browser reader. License: [BSD 3-Clause](LICENSE), spec and code.
 
 - [SPEC.md](SPEC.md): the draft specification.
-- [index.html](index.html): the writer page, live at https://delange.dev/tessera/, with the JS encoder in [tessera.js](tessera.js). Run `make serve` and open http://localhost:8000. `make test` runs the self checks.
+- [index.html](index.html): the writer and reader page, live at https://delange.dev/tessera/ (https://delange.dev/tessera/#reader opens the reader), with the JS encoder and grid decoder in [tessera.js](tessera.js) and the image reader in [reader.js](reader.js). Run `make serve` and open http://localhost:8000. `make test` runs the self checks, the reader's on synthetic photos.
   A Content Security Policy blocks every request to another host than delange.dev, which serves the default logo.
   [sw.js](sw.js) serves the current symbol from Cache Storage at a URL that ends in .png or .webp, so open in new tab and save as get a file name.
   `vendor/brotli-wasm/` holds the `pkg.web` build and license of [brotli-wasm](https://github.com/httptoolkit/brotli-wasm) 3.0.1: the wasm unmodified, the glue through `npx esbuild@0.24.2 --minify --format=esm` with a license header. Upgrade it by replacing those files.
@@ -18,13 +18,14 @@ Status: draft spec and a browser writer. License: [BSD 3-Clause](LICENSE), spec 
 ## Reader story
 
 A new symbology lives or dies by its reader, not its format.
-The plan is a zero install reader: a static web page.
-It scans live with `getUserMedia` (1080p to 4K video frames) and takes full resolution stills through `<input type="file" accept="image/*" capture>`.
+The reader is a zero install static web page.
+It scans live 1080p camera frames with `getUserMedia` and stops the camera on the first symbol that decodes, and it reads full resolution photos, saved symbols and pasted images through `<input type="file" accept="image/*">`.
+It previews only what runs nothing: text, images, audio and video; everything else downloads.
 A writer can put a small QR code with the reader URL into a hole, so any phone camera finds the reader.
 
 ## Next
 
-1. Camera reader in the browser: finder detection, perspective, sampling with per module confidence, glare flagging, palette calibration, and a Reed-Solomon errors and erasures decoder in `tessera.js`, which today corrects LDPC data but not the header or Reed-Solomon data.
+1. Reader: soft confidences per bit for LDPC, glare flagging, a position offset per P8 color channel (SPEC 8.6), decoding in a worker, and wide symbols.
 2. Capture test bench: print and display symbols, photograph them and measure the error statistics, to confirm the LDPC choice on real photos (SPEC open question 1) and settle SPEC open question 3 (interleaver).
 3. Conformance suite: SPEC open question 8.
 4. Rust core, compiled to wasm for fast browser decoding and wrapped with UniFFI for Swift and Kotlin apps, instead of hand ports.
