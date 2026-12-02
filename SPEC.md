@@ -519,11 +519,15 @@ Beyond one capture, the size limit becomes the number of captures (open question
 - **QR Code (ISO/IEC 18004):** capped at 177 × 177 modules, no color, a logo eats error correction, URL era encoding modes, selectable masks that every writer must evaluate.
 - **Data Matrix (ISO/IEC 16022, ECC 200):** up to 144 × 144 modules and 1556 bytes, mono, Reed-Solomon, square or a few small rectangles; the code of parts marking and of GS1 labels on medicines.
 - **rMQR (ISO/IEC 23941) and DMRE (ISO/IEC 21471):** rectangular QR and Data Matrix variants, small sizes only.
-- **Han Xin (ISO/IEC 20830):** up to 189 × 189 modules, mono.
+- **PDF417 (ISO/IEC 15438):** a stacked code of 3 to 90 rows of 1 to 30 codewords, up to 1850 text characters or 2710 digits, mono, Reed-Solomon; on driver's licenses and boarding passes.
+- **Aztec Code (ISO/IEC 24778):** square, 15 × 15 to 151 × 151 modules and up to 1914 bytes, mono, Reed-Solomon at a selectable level, a central bullseye finder that needs no quiet zone; on rail and airline tickets.
+- **MaxiCode (ISO/IEC 16023):** a fixed 1 inch square of hexagonal modules around a bullseye, about 93 characters, mono, Reed-Solomon; made for UPS to sort moving parcels.
+- **DotCode (AIM ISS DotCode specification):** a rectangle of sparse dots without a finder pattern, with no maximum size but a recommended limit of 100 × 99 dots, mono, Reed-Solomon; for fast industrial printers, mainly on tobacco packs for traceability.
+- **Han Xin (ISO/IEC 20830):** up to 189 × 189 modules and 3261 bytes, mono, Reed-Solomon; made for Chinese characters.
 - **JAB Code (ISO/IEC 23634, free as BSI TR-03137, LGPL reference implementation):** the closest prior art: 4 or 8 colors (up to 256 in the BSI profile), LDPC, rectangles. Capped at 145 modules per side, with docked secondary symbols beyond that, and almost no reader support. A better format does not get adopted by itself: the reader story in the README matters more.
-- **Microsoft HCCB:** color, discontinued.
+- **Microsoft HCCB:** colored triangles in 2, 4 or 8 colors, discontinued.
 - **libcimbar:** color icon cells, Reed-Solomon, zstd and a fountain code for animated screen to phone transfer, about 100 KB/s. Not a print format and not a standard.
-- **PaperBack:** about 500 KB per A4 page at 600 dpi with Reed-Solomon, for flatbed scanners, not cameras.
+- **PaperBack:** a paper backup of files, mono, about 500 KB per A4 page at 600 dpi with Reed-Solomon, for flatbed scanners, not cameras.
 - **Why a scrambler and no masks:** one deterministic step instead of mask evaluation in every writer; compressed payloads are already random.
 - **Why block cyclic interleaving and 4×2 cells:** compact bytes limit how many bytes a blob of damage touches, and block cyclic spreads them evenly over the blocks.
 - **Why orthogonal header bands with timing:** a single straight defect must not kill both copies, and the header is read before the geometry is known.

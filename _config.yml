@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ddelange
+# SPDX-License-Identifier: BSD-3-Clause
+# GitHub Pages renders SPEC.md to SPEC.html with these, in its title and canonical link.
+title: Tessera
+url: https://delange.dev
