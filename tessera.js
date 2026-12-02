@@ -498,18 +498,9 @@ export function encode({ stream, W, H, pal, level, holes = [] }) {
 async function pipe(bytes, stream) {
   return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
 }
-// Brotli comes from the vendored brotli-wasm build: Chrome has no brotli in compression streams,
+// Brotli comes from vendor/brotli, Google's brotli as wasm: browsers have no brotli in compression streams,
 // and native encoders do not promise quality 11.
-let brotliWasm;
-function brotli() {
-  brotliWasm ??= (async () => {
-    const mod = await import("./vendor/brotli-wasm/brotli_wasm.min.js");
-    const wasm = new URL("./vendor/brotli-wasm/brotli_wasm_bg.wasm", import.meta.url);
-    await mod.default(wasm.protocol === "file:" ? (await import("node:fs")).readFileSync(wasm) : wasm);
-    return mod;
-  })();
-  return brotliWasm;
-}
+const brotli = () => import("./vendor/brotli/brotli.js");
 
 const channel = (v, c) => (v >>> (8 * c)) & 255; // c 0, 1, 2: red, green, blue of a little endian RGBA u32
 
@@ -589,7 +580,7 @@ export async function indexedPng({ width: w, height: h, data }, keep = []) {
 }
 
 export async function compress(bytes, codec) {
-  if (codec === 2) return (await brotli()).compress(bytes, { quality: 11 });
+  if (codec === 2) return (await brotli()).compress(bytes);
   return codec ? pipe(bytes, new CompressionStream(CODECS[codec])) : bytes;
 }
 
@@ -609,15 +600,9 @@ async function decompress(bytes, codec, n) {
     at += chunk.length;
   };
   if (codec === 2) {
-    const { DecompressStream, BrotliStreamResultCode: Code } = await brotli();
-    const ds = new DecompressStream(); // without the large window extension
-    for (let input = bytes; ; ) {
-      const r = ds.decompress(input, Math.min(1 << 20, n + 1 - at));
-      put(r.buf);
-      input = input.subarray(r.input_offset);
-      if (r.code === Code.ResultSuccess && !input.length) break;
-      if (r.code !== Code.NeedsMoreOutput) throw new Error("brotli payload is not one complete stream");
-    }
+    const all = await (await brotli()).decompress(bytes, n + 1); // a byte past n shows that it decodes to more
+    if (!all) throw new Error("payload decodes to more than its declared length");
+    put(all);
   } else {
     // DecompressionStream rejects truncated input and trailing bytes
     const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(CODECS[codec])).getReader();

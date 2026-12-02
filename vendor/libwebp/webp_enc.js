@@ -1,7 +1,7 @@
 /*! @license libwebp 1.6.0 in webp_enc.wasm | BSD-3-Clause, below | patent grant: github.com/webmproject/libwebp/blob/v1.6.0/PATENTS
  * emmalloc and musl libc of Emscripten 7.0.1 in webp_enc.wasm | MIT | github.com/emscripten-core/emscripten/blob/7.0.1/LICENSE
  * and github.com/emscripten-core/emscripten/blob/7.0.1/system/lib/libc/musl/COPYRIGHT
- * webp_enc.wasm is built by make webp-wasm from tools/webp_wasm/encode.c, and this loader is part of Tessera, BSD-3-Clause.
+ * webp_enc.wasm is built by make wasm from tools/wasm/webp.c, and this loader is part of Tessera, BSD-3-Clause.
  *
  * Copyright (c) 2010, Google Inc. All rights reserved.
  *

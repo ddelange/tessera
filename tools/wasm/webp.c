@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 ddelange
 // SPDX-License-Identifier: BSD-3-Clause
-// The writer's lossless WebP encoder, built into vendor/libwebp/webp_enc.wasm by make webp-wasm.
+// The writer's lossless WebP encoder, built into vendor/libwebp/webp_enc.wasm by make wasm.
 // Lossless quality is effort: method 4 at quality 100 compresses within 2% of method 6 at a 20th to 40th of the time.
 #include <stddef.h>
 #include <stdint.h>
