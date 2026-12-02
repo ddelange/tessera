@@ -56,11 +56,16 @@
   .swatches span { display: inline-flex; align-items: center; gap: .375rem; }
   #p8row { gap: .25rem; }
   .sw { display: inline-block; width: 1.25rem; height: 1.25rem; border: 1px solid var(--border); border-radius: .25rem; }
-  #ink { width: 1.5rem; height: 1.5rem; padding: 0; border-radius: .25rem; cursor: pointer; }
-  #ink::-webkit-color-swatch-wrapper { padding: 0; }
-  #ink::-webkit-color-swatch { border: none; border-radius: .1875rem; }
-  #ink::-moz-color-swatch { border: none; border-radius: .1875rem; }
-  #inkhex { font: .8125rem ui-monospace, Menlo, monospace; color: var(--muted); }
+  .pick { display: inline-flex; align-items: center; gap: .375rem; padding: .1875rem .5rem .1875rem .25rem; border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: .5rem; background: color-mix(in srgb, var(--accent) 10%, transparent); cursor: pointer; }
+  .controls label.pick { flex-direction: row; gap: .375rem; font-weight: 400; color: var(--text); }
+  .pick input[type=color] { width: 1.25rem; height: 1.25rem; padding: 0; border: none; border-radius: .25rem; cursor: pointer; }
+  .pick input::-webkit-color-swatch-wrapper { padding: 0; }
+  .pick input::-webkit-color-swatch { border: none; border-radius: .1875rem; }
+  .pick input::-moz-color-swatch { border: none; border-radius: .1875rem; }
+  .pick .hex { font: .8125rem ui-monospace, Menlo, monospace; color: var(--muted); }
+  .tone select { width: auto; padding: .25rem .5rem; font-size: .8125rem; }
+  .tone .link { padding: .25rem .5rem; }
+  .tone .link[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 35%, transparent); }
   .aspect { display: flex; flex-direction: column; gap: .375rem; }
   .aspect > div { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
   .aspect button { padding: .25rem .625rem; }
@@ -136,7 +141,7 @@
         <div class="stack">
           <label>Palette <select id="pal"><option value="0">P2, two levels</option><option value="1">P3, three levels</option><option value="2" selected>P8, eight colors</option></select></label>
           <div class="swatches">
-            <label class="check" id="inkrow"><input type="color" id="ink" value="#000000" aria-label="Ink color"> ink <span id="inkhex">#000000</span></label>
+            <label class="check pick" id="inkrow" title="Pick the ink color"><input type="color" id="ink" value="#000000" aria-label="Ink color"> ink <span class="hex" id="inkhex">#000000</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></label>
             <span id="midrow" title="P3's mid tone, halfway between the ink and white"><i class="sw" id="mid"></i> mid</span>
             <span id="p8row" title="The eight colors of P8 are fixed"></span>
           </div>
@@ -186,6 +191,7 @@
         <button type="button" class="clear" aria-label="Remove the image" title="Remove the image" hidden><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         <div class="row"><label><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>Choose Image<input type="file" accept="image/*" hidden></label></div>
       </div>
+      <div class="nudge tone"><span class="lbl">Image</span><select class="mode" aria-label="Colors of the image"><option value="">original colors</option><option value="gray">grayscale</option><option value="ink">one tone</option></select><label class="pick" title="Pick the tone"><input type="color" aria-label="Tone of the image"><span class="hex"></span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></label><button type="button" class="link" title="Use the ink of the symbol"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>ink</button></div>
       <div class="nudge"><span class="lbl">Move</span><button type="button" data-act="left" aria-label="Move left" title="Move left"><svg viewBox="0 0 24 24"><path d="M19 12H5m7 7-7-7 7-7"/></svg></button><button type="button" data-act="up" aria-label="Move up" title="Move up"><svg viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></svg></button><button type="button" data-act="down" aria-label="Move down" title="Move down"><svg viewBox="0 0 24 24"><path d="M12 5v14m7-7-7 7-7-7"/></svg></button><button type="button" data-act="right" aria-label="Move right" title="Move right"><svg viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7"/></svg></button><span class="lbl">Size</span><button type="button" data-act="smaller" aria-label="Smaller" title="Smaller"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><button type="button" data-act="bigger" aria-label="Bigger" title="Bigger"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
     </div>
   </details>
@@ -240,7 +246,8 @@ const area = (list, aspect) => list.reduce((t, h) => {
 // Holes stay inside the frame, apart and at most a quarter of the symbol together (SPEC 4.5); 24% leaves room for rounding to modules.
 function holesFit(list, aspect, [l, t, r, b]) {
   const boxes = list.map((h) => holeBox(h, aspect));
-  return area(list, aspect) <= 0.24 && boxes.every((x, i) => x[0] >= l && x[1] >= t && x[2] <= 1 - r && x[3] <= 1 - b && list[i].s >= 0.04 && boxes.every((o, j) => j <= i || !crosses(x, o)));
+  const e = 1e-9; // a hole clamped onto the frame lands a float rounding off it
+  return area(list, aspect) <= 0.24 && boxes.every((x, i) => x[0] >= l - e && x[1] >= t - e && x[2] <= 1 - r + e && x[3] <= 1 - b + e && list[i].s >= 0.04 && boxes.every((o, j) => j <= i || !crosses(x, o)));
 }
 
 // The finders, the header bands along the top and right edges and the corner pattern take 8 to 9 modules at the edges.
@@ -271,7 +278,27 @@ function holeSpec(aspect, frame) {
     }
   holes.forEach((h, i) => (h.view = { x: hs[i].x, y: hs[i].y, s: hs[i].s }));
   if (!holesFit(hs, aspect, frame)) throw new Error("the holes do not fit: move one apart or remove one");
-  return hs.map((h, i) => ({ n: i + 1, logo: h.logo, w: h.s, h: h.s, x: h.x, y: h.y }));
+  return hs.map((h, i) => ({ n: i + 1, logo: tonedOf(holes[i]), w: h.s, h: h.s, x: h.x, y: h.y }));
+}
+
+// The image as drawn: its own colors, grayscale, or one tone from the color at black to white at white; cached per hole.
+function tonedOf(h) {
+  if (!h.logo || !h.tone) return h.logo;
+  const hex = h.tone === "gray" ? "#000000" : h.linked ? $("ink").value : h.tint;
+  if (h.cache?.logo !== h.logo || h.cache.hex !== hex) {
+    const c = new OffscreenCanvas(h.logo.width, h.logo.height);
+    const ctx = c.getContext("2d");
+    ctx.drawImage(h.logo, 0, 0);
+    const img = ctx.getImageData(0, 0, c.width, c.height);
+    const [d, rgb] = [img.data, hex.slice(1).match(/../g).map((v) => parseInt(v, 16))];
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255; // alpha stays
+      for (let k = 0; k < 3; k++) d[i + k] = rgb[k] + (255 - rgb[k]) * lum;
+    }
+    ctx.putImageData(img, 0, 0);
+    h.cache = { logo: h.logo, hex, img: c };
+  }
+  return h.cache.img;
 }
 const seen = () => holes.map((h) => ({ ...h, ...h.view })); // the holes as last rendered
 
@@ -443,6 +470,7 @@ async function build() {
   $("midrow").hidden = palCode !== "1";
   $("p8row").hidden = palCode !== "2";
   $("inkhex").textContent = $("ink").value;
+  holes.forEach((h) => h.syncTone()); // a tone that follows the ink
   $("mid").style.background = midTone($("ink").value);
   syncChips();
   $("addhole").disabled = holes.length >= 3;
@@ -603,11 +631,23 @@ function freeSpot() {
   }
   return null;
 }
-function addHole({ name = "", logo = null, x, y, s } = {}) {
+function addHole({ name = "", logo = null, x, y, s, tone = "", tint = "#000000", linked = true } = {}) {
   const spot = x === undefined ? freeSpot() : [x, y, s];
   if (!spot) return toast("No room for another hole: make one smaller or remove one", true);
   const el = $("holetpl").content.firstElementChild.cloneNode(true);
-  const hole = { el, logo, name, x: spot[0], y: spot[1], s: spot[2] };
+  const hole = { el, logo, name, x: spot[0], y: spot[1], s: spot[2], tone, tint, linked };
+  const [mode, pick, link] = [".mode", ".tone input", ".link"].map((q) => el.querySelector(q));
+  hole.syncTone = () => {
+    mode.value = hole.tone;
+    pick.closest("label").hidden = link.hidden = hole.tone !== "ink";
+    pick.value = hole.linked ? $("ink").value : hole.tint;
+    pick.nextElementSibling.textContent = pick.value;
+    link.setAttribute("aria-pressed", hole.linked);
+  };
+  mode.addEventListener("input", () => ((hole.tone = mode.value), hole.syncTone()));
+  pick.addEventListener("input", () => (([hole.tint, hole.linked] = [pick.value, false]), hole.syncTone()));
+  link.addEventListener("click", () => ((hole.linked = !hole.linked), hole.syncTone(), schedule()));
+  hole.syncTone();
   el.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
     const { x, y, s } = stepped({ ...hole, ...hole.view }, b.dataset.act);
     Object.assign(hole, { x, y, s });
@@ -655,8 +695,8 @@ $("addhole").addEventListener("click", () => addHole());
 const fields = () => [...document.querySelectorAll("main [id]:is(input:not([type=file]), select, textarea)")];
 const snapshot = () => {
   const values = fields().map((e) => (e.type === "checkbox" ? e.checked : e.value));
-  const hs = holes.map(({ x, y, s, name, logo, el }) => ({ x, y, s, name, logo, open: el.open }));
-  return { values, preset, pxAuto, file, holes: hs, key: JSON.stringify([values, preset, pxAuto, hs.map(({ x, y, s, name }) => [x, y, s, name])]) };
+  const hs = holes.map(({ x, y, s, name, logo, tone, tint, linked, el }) => ({ x, y, s, name, logo, tone, tint, linked, open: el.open }));
+  return { values, preset, pxAuto, file, holes: hs, key: JSON.stringify([values, preset, pxAuto, hs.map(({ x, y, s, name, tone, tint, linked }) => [x, y, s, name, tone, tint, linked])]) };
 };
 const same = (a, b) => a.key === b.key && a.file === b.file && a.holes.every((h, i) => h.logo === b.holes[i].logo);
 const hist = [];
