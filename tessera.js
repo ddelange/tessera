@@ -511,21 +511,60 @@ function brotli() {
   return brotliWasm;
 }
 
-// SPEC 9: the symbol as an indexed PNG at 1, 2 or 4 bits per pixel, 3 to 6 times smaller than a canvas PNG in 32 bit RGBA.
-// px pixels per module in a quiet zone of quiet modules, in symbol 0 as holes are; rgb is the [r, g, b] of each palette symbol.
-export async function indexedPng({ W, H, grid, pal }, rgb, px, quiet) {
-  const bits = [1, 2, 4][pal];
-  const [w, h] = [(W + 2 * quiet) * px, (H + 2 * quiet) * px];
+const channel = (v, c) => (v >>> (8 * c)) & 255; // c 0, 1, 2: red, green, blue of a little endian RGBA u32
+
+// Median cut: splits the box with the widest channel range at the weighted median of that channel, until there are n boxes.
+function medianCut(colors, counts, n) {
+  const box = (vs) => {
+    const b = { vs, c: 0, lo: 0, hi: -1 };
+    for (let c = 0; c < 3; c++) {
+      let [lo, hi] = [255, 0];
+      for (const v of vs) {
+        const x = channel(v, c);
+        if (x < lo) lo = x;
+        if (x > hi) hi = x;
+      }
+      if (hi - lo > b.hi - b.lo) Object.assign(b, { c, lo, hi });
+    }
+    return b;
+  };
+  const boxes = colors.length ? [box(colors)] : [];
+  while (boxes.length && boxes.length < n) {
+    const i = boxes.reduce((m, b, j) => (b.hi - b.lo > boxes[m].hi - boxes[m].lo ? j : m), 0);
+    const { vs, c, lo, hi } = boxes[i];
+    if (hi === lo) break; // every box holds one color
+    const hist = new Float64Array(256);
+    for (const v of vs) hist[channel(v, c)] += counts.get(v);
+    const half = hist.reduce((s, x) => s + x) / 2;
+    let [t, sum] = [lo, hist[lo]];
+    while (sum < half && t < hi - 1) sum += hist[++t];
+    boxes.splice(i, 1, box(vs.filter((v) => channel(v, c) <= t)), box(vs.filter((v) => channel(v, c) > t)));
+  }
+  return boxes.map((b) => b.vs);
+}
+
+// SPEC 9: an opaque image as an indexed PNG at 1, 2, 4 or 8 bits per pixel, 3 to 6 times smaller than a canvas PNG in 32 bit RGBA.
+// Up to 256 colors stay exact. Above that the colors in keep, those of the modules, stay exact and median cut reduces the rest.
+// image is an ImageData or alike: width, height and RGBA data; keep holds RGBA colors as little endian u32.
+// The Blob's reduced tells whether median cut ran; null for an image with alpha.
+export async function indexedPng({ width: w, height: h, data }, keep = []) {
+  const pixels = new Uint32Array(data.buffer, data.byteOffset, w * h); // RGBA bytes read as little endian u32
+  const counts = new Map();
+  for (let i = 0, j = 0; i < pixels.length; i = j) {
+    for (j = i + 1; j < pixels.length && pixels[j] === pixels[i]; j++);
+    counts.set(pixels[i], (counts.get(pixels[i]) ?? 0) + j - i);
+  }
+  if ([...counts.keys()].some((v) => v >>> 24 !== 255)) return null;
+  const exact = new Set(counts.size <= 256 ? counts.keys() : keep.filter((v) => counts.has(v)));
+  const boxes = [...[...exact].map((v) => [v]), ...medianCut([...counts.keys()].filter((v) => !exact.has(v)), counts, 256 - exact.size)];
+  const index = new Map(boxes.flatMap((b, i) => b.map((v) => [v, i])));
+  const idx = new Uint8Array(w * h);
+  for (let i = 0, last, k = 0; i < pixels.length; i++) idx[i] = pixels[i] === last ? k : (k = index.get((last = pixels[i])));
+  const bits = [1, 2, 4, 8].find((b) => boxes.length <= 1 << b);
   const stride = 1 + Math.ceil((w * bits) / 8);
   const raw = new Uint8Array(h * stride); // each row: filter type 0, then the pixels, MSB first
-  for (let y = 0; y < H; y++) {
-    const row = (quiet + y) * px * stride;
-    for (let x = 0; x < W; x++) {
-      const v = grid[y * W + x];
-      for (let p = (quiet + x) * px * bits, end = p + px * bits; v && p < end; p += bits) raw[row + 1 + (p >> 3)] |= v << (8 - bits - (p & 7));
-    }
-    for (let r = 1; r < px; r++) raw.copyWithin(row + r * stride, row, row + stride);
-  }
+  for (let y = 0; y < h; y++)
+    for (let x = 0, p = 0; x < w; x++, p += bits) raw[y * stride + 1 + (p >> 3)] |= idx[y * w + x] << (8 - bits - (p & 7));
   const chunk = (type, data) => {
     const c = new Uint8Array(12 + data.length);
     const view = new DataView(c.buffer);
@@ -541,8 +580,12 @@ export async function indexedPng({ W, H, grid, pal }, rgb, px, quiet) {
   view.setUint32(4, h);
   ihdr.set([bits, 3], 8); // color type 3, indexed; compression, filter and interlace method 0
   const idat = await pipe(raw, new CompressionStream("deflate")); // zlib, as IDAT needs
-  const parts = [[137, 80, 78, 71, 13, 10, 26, 10], chunk("IHDR", ihdr), chunk("PLTE", rgb.flat()), chunk("IDAT", idat), chunk("IEND", [])];
-  return new Blob(parts.map((p) => Uint8Array.from(p)), { type: "image/png" });
+  const rgb = boxes.flatMap((b) => {
+    const n = b.reduce((s, v) => s + counts.get(v), 0);
+    return [0, 1, 2].map((c) => Math.round(b.reduce((s, v) => s + channel(v, c) * counts.get(v), 0) / n)); // the box's mean color
+  });
+  const parts = [[137, 80, 78, 71, 13, 10, 26, 10], chunk("IHDR", ihdr), chunk("PLTE", rgb), chunk("IDAT", idat), chunk("IEND", [])];
+  return Object.assign(new Blob(parts.map((p) => Uint8Array.from(p)), { type: "image/png" }), { reduced: counts.size > 256 });
 }
 
 export async function compress(bytes, codec) {
@@ -853,25 +896,35 @@ export async function selfTest() {
   let flipped = 0;
   sym.kind.forEach((k, i) => k === 0 && flipped++ % 100 === 0 && (sym.grid[i] ^= 1));
   check(hex((await decodeGrid(sym.grid, sym.W, sym.H)).decoded) === hex(text), "LDPC repairs 1% module errors");
-  // SPEC 9: the indexed PNG holds every module at px pixels per module, in a quiet zone of symbol 0, with valid CRCs
-  for (const [pal, px] of [[0, 3], [1, 1], [2, 5]]) {
-    const [W, H, quiet, size, bits] = [13, 7, 2, PALETTE_SIZES[pal], [1, 2, 4][pal]];
-    const grid = scramblerBytes(W * H).map((b) => b % size);
-    const png = new Uint8Array(await (await indexedPng({ W, H, grid, pal }, Array.from({ length: size }, (_, i) => [i, i, i]), px, quiet)).arrayBuffer());
+  // SPEC 9: the indexed PNG holds every pixel at 1, 2, 4 and 8 bits per pixel, with valid CRCs; above 256 colors the kept
+  // colors stay exact; images with alpha get none
+  const image = (w, h, colors, alpha = 255) => {
+    const data = new Uint8ClampedArray(4 * w * h);
+    for (let j = 0; j < w * h; j++) data.set([(j % colors) & 255, ((j % colors) >> 8) * 40, 99, alpha], 4 * j);
+    return { width: w, height: h, data };
+  };
+  for (const [w, h, colors] of [[61, 7, 2], [13, 9, 3], [27, 5, 8], [40, 30, 200], [40, 30, 600]]) {
+    const img = image(w, h, colors);
+    const keep = [0, 1].map((j) => new Uint32Array(img.data.buffer)[j]); // the colors of pixels 0 and 1
+    const blob = await indexedPng(img, keep);
+    const png = new Uint8Array(await blob.arrayBuffer());
     const u32 = (at) => new DataView(png.buffer).getUint32(at);
-    const at = 8 + 25 + 12 + 3 * size; // the IDAT chunk, after the signature, IHDR and PLTE
+    const [bits, n] = [png[24], u32(33) / 3]; // IHDR bit depth, PLTE length
+    const at = 8 + 25 + 12 + 3 * n; // the IDAT chunk, after the signature, IHDR and PLTE
     const raw = await pipe(png.subarray(at + 8, at + 8 + u32(at)), new DecompressionStream("deflate"));
-    const [w, h] = [(W + 2 * quiet) * px, (H + 2 * quiet) * px];
     const stride = 1 + Math.ceil((w * bits) / 8);
-    let ok = raw.length === h * stride && crc32(png.subarray(at + 4, png.length - 16)) === u32(png.length - 16);
+    let ok = n === Math.min(colors, 256) && bits === [1, 2, 4, 8].find((b) => n <= 1 << b) && raw.length === h * stride;
+    ok &&= blob.reduced === colors > 256 && crc32(png.subarray(at + 4, png.length - 16)) === u32(png.length - 16);
     for (let y = 0; y < h; y++)
       for (let x = 0; x < w; x++) {
-        const [mx, my] = [Math.floor(x / px) - quiet, Math.floor(y / px) - quiet];
-        const want = mx >= 0 && mx < W && my >= 0 && my < H ? grid[my * W + mx] : 0;
-        ok &&= raw[y * stride] === 0 && ((raw[y * stride + 1 + ((x * bits) >> 3)] >> (8 - bits - ((x * bits) & 7))) & ((1 << bits) - 1)) === want;
+        const j = y * w + x;
+        const k = (raw[y * stride + 1 + ((x * bits) >> 3)] >> (8 - bits - ((x * bits) & 7))) & ((1 << bits) - 1);
+        const exact = colors <= 256 || j % colors < 2;
+        ok &&= raw[y * stride] === 0 && k < n && (!exact || [0, 1, 2].every((c) => png[41 + 3 * k + c] === img.data[4 * j + c]));
       }
-    check(ok, `indexed PNG, palette code ${pal}, ${px} px per module`);
+    check(ok, `indexed PNG, ${colors} colors`);
   }
+  check((await indexedPng(image(4, 4, 2, 128))) === null, "no indexed PNG with alpha");
   console.log(`selfTest: ${n + 1} round trips done, ${flipped / 100 | 0} flipped modules repaired`);
 }
 

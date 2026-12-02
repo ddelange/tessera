@@ -584,8 +584,8 @@ async function render(sym) {
     ctx.drawImage(logo, bx + (bw - logo.width * scale) / 2, by + (bh - logo.height * scale) / 2, logo.width * scale, logo.height * scale);
   });
   // ponytail: encodes both formats on every change, encode only the chosen one if big symbols get slow
-  // A logo brings in its own colors, so only a symbol without one fits an indexed PNG.
-  const png = sym.logos.some(Boolean) ? await canvas.convertToBlob({ type: "image/png" }) : await T.indexedPng(sym, rgb, px, quiet);
+  // ponytail: reads the whole canvas at 4 bytes per pixel, write rows from the grid if huge canvases run out of memory
+  const png = await T.indexedPng(ctx.getImageData(0, 0, canvas.width, canvas.height), packed); // opaque, so never null
   const lossless = webpOk ? await canvas.convertToBlob({ type: "image/webp", quality: 1 }) : null; // quality 1 is lossless
   const webp = lossless?.type === "image/webp" ? lossless : null;
   const preview = $("preview");
@@ -656,7 +656,7 @@ async function build() {
     fill($("stats"), [
       ["Symbol", `${fmt(sym.W)} × ${fmt(sym.H)} modules, error correction ${T.LEVELS[level]}${level > want ? `, raised from ${T.LEVELS[want]} as it fits` : ""}`],
       ["Data", `${fmt(decoded.length)} bytes, ${label}${codec ? `, ${fmt(encoded.length)} after ${T.CODECS[codec]}` : ""}, fills ${Math.round((100 * stream.length) / sym.K)}% of the symbol`],
-      ["Image", `${fmt(width)} × ${fmt(height)} px, ${px} px per module, PNG ${fmt(png.size)} bytes${webp ? `, WebP ${fmt(webp.size)} bytes` : ""}`],
+      ["Image", `${fmt(width)} × ${fmt(height)} px, ${px} px per module, PNG ${fmt(png.size)} bytes${png.reduced ? ", logo reduced to 256 colors" : ""}${webp ? `, WebP ${fmt(webp.size)} bytes` : ""}`],
     ]);
     fill($("more"), [
       ["Codecs", tried.map(([c, e]) => `${T.CODECS[c]} ${fmt(e.length)}`).join(" · ") + ` → ${T.CODECS[codec]}`],
