@@ -49,10 +49,12 @@
   select, input[type=text], input[type=number] { width: 100%; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--card); color: inherit; font: inherit; font-size: .875rem; }
   input[type=color] { width: 100%; height: 2.375rem; padding: .25rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--card); }
   input[type=checkbox] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent); }
-  /* Mirrored aspect ratios stack, 4:3 above 3:4; 1:1 is its own mirror and spans both rows */
-  .chips { display: grid; grid-auto-flow: column; grid-template-rows: auto auto; gap: .375rem; justify-content: start; }
-  .chips button { padding: .25rem .625rem; }
-  .chips button:first-child { grid-row: span 2; }
+  .aspect { display: flex; flex-direction: column; gap: .375rem; }
+  .aspect > div { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
+  .aspect button { padding: .25rem .625rem; }
+  .aspect button[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 35%, transparent); }
+  #aspect { width: 11rem; padding: .25rem .625rem; font-size: .8125rem; line-height: 1.25; }
+  #aspect:not(:placeholder-shown) { border-color: var(--accent); }
   #holeopts { grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); }
   #holeopts .drop { grid-column: 1 / -1; }
   #holeopts .drop label { flex-direction: row; font-size: .75rem; font-weight: 400; }
@@ -109,9 +111,11 @@
         <label>Palette <select id="pal"><option value="0">P2, two levels</option><option value="1">P3, three levels</option><option value="2" selected>P8, eight colors</option></select></label>
         <label id="inkrow">Ink color <input type="color" id="ink" value="#000000"></label>
         <label>Error correction <select id="level"><option value="0">E6: screens, scans</option><option value="1">E12: clean print</option><option value="2" selected>E25: everyday use</option><option value="3">E50: rough, outdoors</option></select></label>
-        <label>Aspect ratio <input type="text" id="aspect" value="4:3" placeholder="W:H or 1.85"></label>
       </div>
-      <div class="chips" id="chips"></div>
+      <div class="aspect">
+        <div><label for="aspect">Aspect ratio</label><button id="flip" title="Swap portrait and landscape" aria-label="Swap portrait and landscape"><svg viewBox="0 0 24 24"><path d="M8 3 4 7l4 4M4 7h16m-4 14 4-4-4-4m4 4H4"/></svg></button></div>
+        <div id="chips"><input type="text" id="aspect" placeholder="custom: 1.85 or 5:4"></div>
+      </div>
       <label class="check"><input type="checkbox" id="boost" checked> Raise the error correction while the symbol keeps its size</label>
       <label class="check"><input type="checkbox" id="hole" checked> Hole for a logo, sized in % of the shorter side, trimmed to the logo</label>
       <div class="fields" id="holeopts">
@@ -338,6 +342,7 @@ function toast(text, err = false) {
 async function build() {
   $("busy").textContent = "working…";
   $("inkrow").hidden = $("pal").value === "2";
+  syncChips();
   $("holeopts").hidden = !$("hole").checked;
   try {
     const pal = Number($("pal").value);
@@ -347,7 +352,7 @@ async function build() {
     const tried = await Promise.all([0, 1, 2].map(async (c) => [c, await T.compress(decoded, c)]));
     const [codec, encoded] = tried.reduce((a, b) => (b[1].length < a[1].length ? b : a));
     const stream = T.contentStream({ codec, kind, encoded, decoded });
-    const aspect = parseAspect($("aspect").value);
+    const aspect = parseAspect(aspectText());
     const f = fit(stream.length, pal, want, aspect, holeSpec(aspect));
     let level = want;
     if ($("boost").checked) while (level < 3 && T.dataCapacity(f.M, pal, level + 1) >= stream.length) level++;
@@ -397,14 +402,38 @@ const schedule = () => {
 document.querySelectorAll("input:not([type=file]), select, textarea").forEach((el) => el.addEventListener("input", schedule));
 $("px").addEventListener("input", () => (pxAuto = false));
 
-$("chips").replaceChildren(...["1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "2:1", "1:2", "4:1", "1:4"].map((r) => {
-  const b = Object.assign(document.createElement("button"), { textContent: r });
-  b.addEventListener("click", () => {
-    $("aspect").value = r;
-    schedule();
+// Six landscape presets, shown in portrait while the ratio is below 1; a typed custom ratio wins over the preset.
+const PRESETS = ["1:1", "4:3", "3:2", "16:9", "2:1", "4:1"];
+let preset = "4:3";
+const aspectText = () => $("aspect").value.trim() || preset;
+const flip = (s) => {
+  const m = s.trim().match(/^(.+?)\s*([:/x×])\s*(.+)$/i); // "4:3" to "3:4", "1.85" to "1:1.85"
+  return m ? `${m[3]}${m[2]}${m[1]}` : `1:${s.trim()}`;
+};
+const chips = PRESETS.map(() => Object.assign(document.createElement("button"), { type: "button" }));
+function syncChips() {
+  let r = NaN;
+  try {
+    r = parseAspect(aspectText());
+  } catch {} // build() shows the error
+  chips.forEach((b, i) => {
+    b.textContent = r < 1 ? flip(PRESETS[i]) : PRESETS[i];
+    b.setAttribute("aria-pressed", Math.abs(parseAspect(b.textContent) - r) < 1e-9);
   });
-  return b;
+}
+chips.forEach((b) => b.addEventListener("click", () => {
+  preset = b.textContent;
+  $("aspect").value = "";
+  syncChips();
+  schedule();
 }));
+$("chips").prepend(...chips);
+$("flip").addEventListener("click", () => {
+  if ($("aspect").value.trim()) $("aspect").value = flip($("aspect").value);
+  else preset = flip(preset);
+  syncChips();
+  schedule();
+});
 
 async function setFile(f) {
   file = f ? { bytes: new Uint8Array(await f.arrayBuffer()), type: f.type } : null;
