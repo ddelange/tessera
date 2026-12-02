@@ -1,4 +1,4 @@
-// Tessera symbology, SPEC.md v0.5: layout, encoder, and a grid decoder with error correction.
+// Tessera symbology, SPEC.md v0.6: layout, encoder, and a grid decoder with error correction.
 // Self test: node tessera.js
 
 export const PALETTE_SIZES = [2, 3, 8]; // palette code -> number of symbols
@@ -370,10 +370,22 @@ export function payloadCapacity(K) {
   return Math.max(cap, 0);
 }
 
-export function contentStream({ codec, kind, encoded, decoded }) {
+// SPEC 7.1: the decoded payload, with the optional name (F, UTF-8 name) and, for kind typed, the media type (L, ASCII type)
+export function payload({ kind, name = "", type = "", body }) {
+  const nm = new TextEncoder().encode(name);
+  if (nm.length > 255) throw new Error(`file name of ${nm.length} bytes, at most 255`);
+  if (kind === 2 && !(type.length < 256 && /^[\x21-\x7e]+$/.test(type))) throw new Error("media type must be 1 to 255 printable ASCII characters");
+  const head = [...(nm.length ? [nm.length, ...nm] : []), ...(kind === 2 ? [type.length, ...new TextEncoder().encode(type)] : [])];
+  const out = new Uint8Array(head.length + body.length);
+  out.set(head);
+  out.set(body, head.length);
+  return out;
+}
+
+export function contentStream({ codec, kind, named = false, encoded, decoded }) {
   const crc = crc32(decoded);
   return Uint8Array.from([
-    (codec << 6) | (kind << 4), ...leb128(encoded.length), ...leb128(decoded.length), ...encoded,
+    (codec << 6) | (kind << 4) | (named ? 8 : 0), ...leb128(encoded.length), ...leb128(decoded.length), ...encoded,
     crc >>> 24, (crc >>> 16) & 0xff, (crc >>> 8) & 0xff, crc & 0xff,
   ]);
 }
@@ -685,7 +697,7 @@ export async function decodeGrid(grid, W, H, iterations = 50, header) {
     throw new Error("length longer than 8 bytes");
   };
   const [codec, kind] = [stream[0] >> 6, (stream[0] >> 4) & 3];
-  if (codec === 3 || kind === 3 || stream[0] & 0x0f) throw new Error("reserved content byte value");
+  if (codec === 3 || kind === 3 || stream[0] & 0x07) throw new Error("reserved content byte value");
   const encLen = readLeb();
   const decLen = readLeb();
   if (pos + encLen + 4 > stream.length) throw new Error("content stream longer than capacity");
@@ -693,9 +705,23 @@ export async function decodeGrid(grid, W, H, iterations = 50, header) {
   const decoded = await decompress(Uint8Array.from(stream.slice(pos, pos + encLen)), codec, decLen);
   const crc = stream.slice(pos + encLen, pos + encLen + 4).reduce((c, b) => c * 256 + b, 0);
   if (crc !== crc32(decoded)) throw new Error("CRC mismatch");
-  if (kind === 1) new TextDecoder("utf-8", { fatal: true }).decode(decoded);
-  if (kind === 2 && !(decoded.length > decoded[0] && decoded.subarray(1, 1 + decoded[0]).every((c) => c < 128))) throw new Error("typed payload without an ASCII media type");
-  return { pal, level, holes, codec, kind, decoded };
+  // SPEC 7.1: the optional name, then the media type of a typed payload, then the body
+  const utf8 = new TextDecoder("utf-8", { fatal: true });
+  let at = 0;
+  let [name, type] = [null, null];
+  if (stream[0] & 0x08) {
+    if (!decoded[0] || decoded[0] >= decoded.length) throw new Error("name empty or longer than the payload");
+    name = utf8.decode(decoded.subarray(1, 1 + decoded[0]));
+    at = 1 + decoded[0];
+  }
+  if (kind === 2) {
+    if (!(decoded.length > at + decoded[at] && decoded.subarray(at + 1, at + 1 + decoded[at]).every((c) => c < 128))) throw new Error("typed payload without an ASCII media type");
+    type = String.fromCharCode(...decoded.subarray(at + 1, at + 1 + decoded[at]));
+    at += 1 + decoded[at];
+  }
+  const body = decoded.subarray(at);
+  if (kind === 1) utf8.decode(body);
+  return { pal, level, holes, codec, kind, decoded, name, type, body };
 }
 
 export async function selfTest() {
@@ -736,6 +762,18 @@ export async function selfTest() {
     check(hex(out.decoded) === hex(url) && hex(out.holes.flat()) === hex(holes.flat()), `round trip ${W}x${length}`);
     n++;
   }
+  // SPEC 7.1: names are optional and round trip for every kind; an empty name is rejected
+  const pdf = new TextEncoder().encode("%PDF-1.4");
+  for (const [kind, name, type] of [[0, "data.bin", ""], [1, "notes.txt", ""], [2, "résumé.pdf", "application/pdf"], [2, "", "application/pdf"]]) {
+    const decoded = payload({ kind, name, type, body: pdf });
+    const sym = encode({ stream: contentStream({ codec: 2, kind, named: !!name, encoded: await compress(decoded, 2), decoded }), W: 29, H: 29, pal: 2, level: 0 });
+    const out = await decodeGrid(sym.grid, sym.W, sym.H);
+    check(out.name === (name || null) && out.type === (type || null) && hex(out.body) === hex(pdf), `named payload ${kind} ${name}`);
+    n++;
+  }
+  const empty = Uint8Array.from([0, ...pdf]);
+  const unnamed = encode({ stream: contentStream({ codec: 0, kind: 0, named: true, encoded: empty, decoded: empty }), W: 29, H: 29, pal: 2, level: 0 });
+  check(await decodeGrid(unnamed.grid, 29, 29).then(() => false, (e) => e.message.includes("name")), "an empty name is rejected");
   // Reed-Solomon corrects e errors and s erasures when 2e + s <= p
   const R = scramblerBytes(1 << 20);
   let ri = 0;
@@ -767,7 +805,7 @@ export async function selfTest() {
     const fs = await import("node:fs");
     for (const v of JSON.parse(fs.readFileSync(new URL("vectors/vectors.json", import.meta.url)))) {
       const out = await decodeGrid(Uint8Array.from(v.grid.join(""), Number), v.W, v.H);
-      check(hex(out.decoded).replaceAll(" ", "") === v.decoded && out.kind === v.kind && out.codec === v.codec, `vector ${v.name}`);
+      check(hex(out.decoded).replaceAll(" ", "") === v.decoded && out.kind === v.kind && out.codec === v.codec && out.name === v.filename, `vector ${v.name}`);
       n++;
     }
   }

@@ -3,7 +3,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["brotli>=1.2", "numpy"]  # brotli output_buffer_limit bounds decoding
 # ///
-"""Independent Tessera (SPEC.md draft v0.5) reference writer and reader, on module grids.
+"""Independent Tessera (SPEC.md draft v0.6) reference writer and reader, on module grids.
 
 Usage:
   tessera.py check vectors/vectors.json   run the writer and reader conformance checks (SPEC 11)
@@ -597,10 +597,10 @@ def decompress(codec, payload, n):
 
 
 def parse_stream(s):
-    """7.1: content stream (padded to K) -> (payload, kind, codec)."""
+    """7.1: content stream (padded to K) -> (payload, kind, codec, file name or None)."""
     c = s[0]
     codec, kind = c >> 6, c >> 4 & 3
-    if codec == 3 or kind == 3 or c & 15:
+    if codec == 3 or kind == 3 or c & 7:
         raise ValueError(f'content byte {c:02x} uses reserved values (7.1)')
     enc, at = leb128(s, 1)
     dec, at = leb128(s, at)
@@ -611,15 +611,20 @@ def parse_stream(s):
     out = decompress(codec, s[at:at + enc], dec)
     if zlib.crc32(out) != int.from_bytes(s[at + enc:at + enc + 4], 'big'):
         raise ValueError('CRC mismatch (7.1)')
+    at, name = 0, None
+    if c & 8:  # named: F, then F bytes of UTF-8 file name
+        if not out or not out[0] or out[0] >= len(out):
+            raise ValueError('name empty or past the end of the payload (7.1)')
+        name, at = out[1:1 + out[0]].decode('utf-8'), 1 + out[0]
     if kind == 1:
-        out.decode('utf-8')  # strict, BOM kept
-    if kind == 2 and (not out or out[0] >= len(out) or not out[1:1 + out[0]].isascii()):
+        out[at:].decode('utf-8')  # strict, BOM kept
+    if kind == 2 and (len(out) <= at or out[at] >= len(out) - at or not out[at + 1:at + 1 + out[at]].isascii()):
         raise ValueError('typed payload without a media type (7.1)')
-    return out, kind, codec
+    return out, kind, codec, name
 
 
 def decode(g):
-    """Module grid -> (payload, kind, codec, note). 8, 11: try the transposed grid when no header decodes."""
+    """Module grid -> (payload, kind, codec, file name, note). 8, 11: try the transposed grid when no header decodes."""
     g = np.asarray(g, np.uint8)
     for note, grid in (('', g), ('mirrored', g.T)):
         hdr = read_header(grid)
@@ -643,9 +648,9 @@ def check(path):
             fails += bool(why)
             print(f"{v['name']}: writer {'FAIL ' + why if why else 'pass'}")
         try:
-            out, kind, codec, note = decode(grid)
-            got, want = (out.hex(), kind, codec), (v['decoded'], v['kind'], v['codec'])
-            why = '' if got == want else f'got kind {kind} codec {codec} {len(out)} bytes, want {want[1:]} {len(v["decoded"]) // 2} bytes'
+            out, kind, codec, name, note = decode(grid)
+            got, want = (out.hex(), kind, codec, name), (v['decoded'], v['kind'], v['codec'], v['filename'])
+            why = '' if got == want else f'got kind {kind} codec {codec} name {name} {len(out)} bytes, want {want[1:]} {len(v["decoded"]) // 2} bytes'
         except ValueError as e:
             why, note = str(e), ''
         fails += bool(why)

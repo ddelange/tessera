@@ -1,4 +1,4 @@
-# Tessera symbology, draft v0.5
+# Tessera symbology, draft v0.6
 
 Status: brainstorm draft, not frozen. License: BSD 3-Clause (`LICENSE`).
 The data is protected by LDPC, the header and symbols under 4096 data bits by Reed-Solomon (section 7.3, Appendix A).
@@ -245,7 +245,7 @@ Smaller symbols use Reed-Solomon, on bytes (7.3.2), the code of the header.
 
 | field | size | meaning |
 |---|---|---|
-| content byte | 1 | bits 7..6 codec, bits 5..4 kind, bits 3..0 zero |
+| content byte | 1 | bits 7..6 codec, bits 5..4 kind, bit 3 named, bits 2..0 zero |
 | encoded length | 1..8 | payload length as encoded, unsigned LEB128, minimal |
 | decoded length | 1..8 | payload length after decoding, unsigned LEB128, minimal |
 | payload | encoded length | the payload, encoded with the codec |
@@ -255,12 +255,15 @@ Smaller symbols use Reed-Solomon, on bytes (7.3.2), the code of the header.
 Codec: `00` none, `01` deflate-raw (RFC 1951), `10` brotli (RFC 7932), `11` reserved.
 Kind: `00` binary, `01` UTF-8 text, `10` typed, `11` reserved.
 A typed payload is one length byte `L`, then `L` bytes of RFC 6838 media type in ASCII (for example `image/avif`), then the content.
+A named payload, with bit 3 set, starts with one length byte `F` from 1 to 255, then `F` bytes of UTF-8 file name, the base name without a directory, before the media type of a typed payload or the text of a text payload.
+Without bit 3 there is no name and no length byte.
 The decoded length and the CRC cover all of it.
 
 Readers:
 
 - MUST reject reserved values, nonzero reserved bits, and length fields that run past `K` together with the CRC.
 - MUST reject a typed media type that runs past the end of the payload or is not ASCII.
+- MUST reject a name of length 0, a name that runs past the end of the payload, and a name that is not UTF-8.
 - MUST implement all three codecs.
 - MUST stop decoding when the output exceeds the decoded length, and MUST reject output whose length differs from it. For codec none both lengths MUST be equal.
 - MUST reject a compressed payload that is not exactly one complete stream: truncated, or followed by trailing bytes.
@@ -431,7 +434,7 @@ If band A and band B decode to different valid headers, a reader MAY try both; t
 
 ## 10. Content and security
 
-The symbology carries bytes, a kind and an optional media type, nothing else: there are no URI shortcuts.
+The symbology carries bytes, a kind, an optional file name and an optional media type, nothing else: there are no URI shortcuts.
 The brotli dictionary already compresses common URI parts (Appendix B).
 App deep links SHOULD use https universal links (or app links), which open the app when installed and a web page otherwise.
 
@@ -442,6 +445,7 @@ Readers:
 - MUST NOT open `javascript:`, `data:`, `file:` or `intent:` URIs.
 - SHOULD warn about bidirectional control characters and mixed script hostnames in text.
 - MUST NOT execute binary payloads; they MAY offer to save them.
+- MUST NOT use a payload name as a path: before saving under it, they MUST replace `/`, `\`, control characters and bidirectional control characters, so a name like `invoice\u202Efdp.exe` cannot pose as a PDF.
 
 ## 11. Conformance
 

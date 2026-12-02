@@ -8,7 +8,9 @@ const typed = (type, bytes) => Uint8Array.from([type.length, ...te.encode(type),
 const binary = Uint8Array.from({ length: 300 }, (_, i) => (i * 37 + 11) & 0xff);
 const prose = te.encode("Tessera carries bytes from print, screens and projections to cameras. ".repeat(12));
 
-// name, W, H, palette code, level code, holes, codec, kind, decoded payload
+const pdf = te.encode("%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
+
+// name, W, H, palette code, level code, holes, codec, kind, decoded payload, file name of a named payload
 const clean = [
   ["p2-min-none", 25, 25, 0, 0, [], 0, 1, te.encode("https://ex.am/p/8f3k")],
   ["p8-min-brotli", 29, 29, 2, 2, [], 2, 1, te.encode("Tessera is an open 2D matrix symbology with no size limit.")],
@@ -19,17 +21,19 @@ const clean = [
   ["p8-two-holes-brotli", 120, 90, 2, 3, [[30, 40, 16, 12], [70, 40, 20, 12]], 2, 1, prose],
   ["p2-wide-hole", 4100, 73, 0, 1, [[2006, 30, 34, 20]], 0, 0, binary],
   ["p2-hole-grid", 512, 64, 0, 0, [[249, 24, 30, 24]], 0, 0, binary], // hole grid of 3 x 1 modules, at the side where it steps up
+  ["p8-named-typed", 41, 41, 2, 2, [], 2, 2, T.payload({ kind: 2, name: "résumé.pdf", type: "application/pdf", body: pdf }), "résumé.pdf"],
+  ["p2-named-text", 41, 41, 0, 1, [], 0, 1, T.payload({ kind: 1, name: "notes.txt", body: te.encode("a named text payload") }), "notes.txt"],
 ];
 
 const vectors = [];
 const symbols = {};
-for (const [name, W, H, pal, level, holes, codec, kind, decoded] of clean) {
-  const stream = T.contentStream({ codec, kind, encoded: await T.compress(decoded, codec), decoded });
+for (const [name, W, H, pal, level, holes, codec, kind, decoded, filename = null] of clean) {
+  const stream = T.contentStream({ codec, kind, named: !!filename, encoded: await T.compress(decoded, codec), decoded });
   const sym = T.encode({ stream, W, H, pal, level, holes });
   const out = await T.decodeGrid(sym.grid, W, H);
-  if (hex(out.decoded) !== hex(decoded)) throw new Error(`${name} does not round trip`);
+  if (hex(out.decoded) !== hex(decoded) || out.name !== filename) throw new Error(`${name} does not round trip`);
   symbols[name] = sym;
-  vectors.push({ name, damage: null, W, H, pal, level, holes, codec, kind, stream: hex(stream), decoded: hex(decoded), grid: sym.grid });
+  vectors.push({ name, damage: null, W, H, pal, level, holes, codec, kind, filename, stream: hex(stream), decoded: hex(decoded), grid: sym.grid });
 }
 
 // Damaged copies stay decodable: Reed-Solomon damage within the bounds of SPEC 7.2,

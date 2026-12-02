@@ -97,6 +97,8 @@
   .box audio { width: 100%; }
   .name { display: flex; }
   .name input { flex: 1; min-width: 0; padding: .5rem 1rem; border: 1px solid var(--border); border-radius: .75rem 0 0 .75rem; background: var(--card); color: inherit; font: inherit; }
+  .name span:empty { display: none; }
+  .name input:has(+ span:empty) { border-radius: .75rem; }
   .name span { padding: .5rem 1rem; border: 1px solid var(--border); border-left: 0; border-radius: 0 .75rem .75rem 0; background: var(--field); color: var(--muted); font-size: .875rem; }
   .err { margin: 0; padding: .75rem 1rem; border-radius: .5rem; background: var(--err-bg); color: var(--err); font-size: .875rem; }
   table { width: 100%; border-collapse: collapse; font-size: .875rem; }
@@ -149,6 +151,7 @@
       </div>
     </div>
     <div class="controls">
+      <label title="Stored in the symbol, so the reader saves the file under it; empty stores no name">File name <input type="text" id="fname" placeholder="none, not stored in the symbol" spellcheck="false"></label>
       <div class="fields">
         <div class="stack">
           <label>Palette <select id="pal"><option value="0">P2, two levels</option><option value="1">P3, three levels</option><option value="2" selected>P8, eight colors</option></select></label>
@@ -210,9 +213,9 @@
   <section class="card">
     <h2>Content<small id="rcount"></small></h2>
     <div class="box" id="content"><p class="hint">The content of the symbol shows here.</p></div>
-    <div class="stack">
+    <div class="stack" id="rfile-name" hidden>
       <label class="lbl" for="rname">File name</label>
-      <div class="name"><input id="rname" value="tessera" placeholder="Enter file name" spellcheck="false"><span id="rext">.txt</span></div>
+      <div class="name"><input id="rname" value="tessera" placeholder="Enter file name" spellcheck="false"><span id="rext"></span></div>
     </div>
     <div class="buttons">
       <button id="save" disabled><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span>Download</span></button>
@@ -253,17 +256,14 @@ let current = null;
 let pxAuto = true; // until the user types a pixels per module value
 let webpOk = false; // the browser encodes lossless WebP, see webpLossless()
 
+// SPEC 7.1: text, or a file as typed (with its media type) or binary; named only when the file name field is filled
 function payload() {
-  if (!file) return { kind: 1, decoded: new TextEncoder().encode($("text").value), label: "UTF-8 text" };
-  const type = file.type;
-  if (type && type.length < 256 && /^[\x21-\x7e]+$/.test(type)) {
-    const decoded = new Uint8Array(1 + type.length + file.bytes.length);
-    decoded[0] = type.length;
-    decoded.set(new TextEncoder().encode(type), 1);
-    decoded.set(file.bytes, 1 + type.length);
-    return { kind: 2, decoded, label: `typed, ${type}` };
-  }
-  return { kind: 0, decoded: file.bytes, label: "binary" };
+  const name = $("fname").value.trim();
+  const named = name ? `${name}, ` : "";
+  if (!file) return { kind: 1, name, decoded: T.payload({ kind: 1, name, body: new TextEncoder().encode($("text").value) }), label: `${named}UTF-8 text` };
+  const typed = file.type.length < 256 && /^[\x21-\x7e]+$/.test(file.type);
+  const kind = typed ? 2 : 0;
+  return { kind, name, decoded: T.payload({ kind, name, type: file.type, body: file.bytes }), label: `${named}${typed ? `typed, ${file.type}` : "binary"}` };
 }
 
 // "4:3", "4/3", "4x3" or a decimal like "1.85"
@@ -520,11 +520,11 @@ async function build() {
   try {
     const pal = Number($("pal").value);
     const want = Number($("level").value);
-    const { kind, decoded, label } = payload();
+    const { kind, name, decoded, label } = payload();
     $("count").textContent = `${fmt(decoded.length)} bytes`;
     const tried = await Promise.all([0, 1, 2].map(async (c) => [c, await T.compress(decoded, c)]));
     const [codec, encoded] = tried.reduce((a, b) => (b[1].length < a[1].length ? b : a));
-    const stream = T.contentStream({ codec, kind, encoded, decoded });
+    const stream = T.contentStream({ codec, kind, named: !!name, encoded, decoded });
     const aspect = parseAspect(aspectText());
     const frame = holeFrame(aspect, pal, want, stream.length);
     fitAt = [aspect, frame];
@@ -622,6 +622,7 @@ function showFile() {
 }
 async function setFile(f) {
   file = f ? { bytes: new Uint8Array(await f.arrayBuffer()), type: f.type, info: `${f.name}, ${fmt(f.size)} bytes` } : null;
+  $("fname").value = f?.name ?? ""; // a file brings its name, which the field can change or clear
   showFile();
   schedule();
 }
@@ -843,9 +844,8 @@ const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 let found = null; // { bytes, type, text } of the last read
 let contentUrl = "";
 function showRead(out, ms) {
-  const { kind, decoded } = out;
-  const type = kind === 2 ? new TextDecoder().decode(decoded.subarray(1, 1 + decoded[0])) : kind === 1 ? "text/plain;charset=utf-8" : "application/octet-stream";
-  const bytes = kind === 2 ? decoded.subarray(1 + decoded[0]) : decoded;
+  const { kind, body: bytes } = out;
+  const type = out.type ?? (kind === 1 ? "text/plain;charset=utf-8" : "application/octet-stream");
   let text = null;
   if (kind === 1 || /^text\/|^application\/(json|xml)\b|\+(json|xml)\b/.test(type)) {
     try {
@@ -861,10 +861,14 @@ function showRead(out, ms) {
     : /^(audio|video)\//.test(type) ? Object.assign(document.createElement(type.split("/")[0]), { src: contentUrl, controls: true })
     : Object.assign(document.createElement("p"), { className: "hint", textContent: `No preview for ${type}: download it.` });
   $("content").replaceChildren(el);
+  // SPEC 10: a stored name is no path, and bidirectional controls cannot flip its extension
+  const name = out.name?.replace(/[\/\\\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "_");
+  const dot = name?.lastIndexOf(".") ?? -1;
   const sub = type.split(";")[0];
-  $("rext").textContent = `.${kind === 1 ? "txt" : EXT[sub] ?? sub.split("/")[1]?.match(/^[a-z0-9]+/)?.[0] ?? "bin"}`;
-  $("save").lastChild.textContent = `Download ${$("rext").textContent}`;
-  $("save").disabled = false;
+  $("rname").value = name ? (dot > 0 ? name.slice(0, dot) : name) : "tessera";
+  $("rext").textContent = name ? (dot > 0 ? name.slice(dot) : "") : `.${kind === 1 ? "txt" : EXT[sub] ?? sub.split("/")[1]?.match(/^[a-z0-9]+/)?.[0] ?? "bin"}`;
+  $("save").lastChild.textContent = `Download ${$("rext").textContent}`.trim();
+  [$("save").disabled, $("rfile-name").hidden] = [false, false];
   $("rcopy").hidden = text === null;
   // SPEC 10: a link shows in full above, and opens only on this click; only http and https
   const link = text?.trim();
@@ -873,10 +877,21 @@ function showRead(out, ms) {
   $("rcount").textContent = `${fmt(bytes.length)} bytes`;
   fill($("rstats"), [
     ["Symbol", `${fmt(out.W)} × ${fmt(out.H)} modules, ${["P2", "P3", "P8"][out.pal]}, error correction ${T.LEVELS[out.level]}${out.holes.length ? `, ${out.holes.length} hole${out.holes.length > 1 ? "s" : ""}` : ""}${out.mirrored ? ", mirror image" : ""}`],
-    ["Content", `${fmt(bytes.length)} bytes, ${kind === 2 ? type : T.KINDS[kind]}${out.codec ? `, ${T.CODECS[out.codec]} compressed` : ""}`],
+    ["Content", `${name ? `${name}, ` : ""}${fmt(bytes.length)} bytes, ${kind === 2 ? type : T.KINDS[kind]}${out.codec ? `, ${T.CODECS[out.codec]} compressed` : ""}`],
     ...(text !== null && BIDI.test(text) ? [["Warning", "the text holds bidirectional control characters, which can make it read differently than it is"]] : []),
     ["Read", `in ${fmt(Math.round(ms))} ms, ${out.patterns} alignment patterns found`],
   ]);
+  $("rerror").hidden = true;
+}
+// A new image or camera session drops the last result, so a failed read never shows an older one
+function clearRead() {
+  found = null;
+  URL.revokeObjectURL(contentUrl);
+  $("content").replaceChildren(Object.assign(document.createElement("p"), { className: "hint", textContent: "The content of the symbol shows here." }));
+  [$("save").disabled, $("rfile-name").hidden, $("rcopy").hidden, $("open").hidden] = [true, true, true, true];
+  $("save").lastChild.textContent = "Download";
+  $("rcount").textContent = "";
+  $("rstats").replaceChildren();
   $("rerror").hidden = true;
 }
 function readError(message) {
@@ -903,6 +918,7 @@ function showShot(blob) {
 
 async function readFile(f) {
   stopCamera();
+  clearRead();
   $("rbusy").textContent = "reading…";
   try {
     const bmp = await createImageBitmap(f).catch(() => {
@@ -928,7 +944,7 @@ document.addEventListener("paste", (e) => {
 // ponytail: frames decode on the main thread, one at a time; move readImage to a worker if the page stutters on phones
 let cam = null;
 async function startCamera() {
-  $("rerror").hidden = true;
+  clearRead();
   try {
     cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
   } catch (e) {
