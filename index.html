@@ -74,6 +74,7 @@
   .history { display: flex; gap: .375rem; margin-left: auto; }
   .history button { padding: .375rem .5rem; }
   #count, #busy { margin-left: auto; color: var(--faint); font-size: .75rem; font-weight: 400; }
+  #share { margin-left: auto; padding: .25rem .625rem; }
   textarea { width: 100%; height: 10rem; margin: 0; padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--field); color: var(--text); font: .875rem/1.5 ui-monospace, Menlo, monospace; resize: vertical; }
   textarea:focus, input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .drop { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .75rem; width: 100%; padding: .5rem; text-align: center; border: 2px dashed var(--border); border-radius: .75rem; color: var(--muted); font-size: .75rem; transition: .15s; }
@@ -199,6 +200,7 @@
     </div>
     <div class="controls">
       <label title="Stored in the symbol, so the reader saves the file under it; empty stores no name">File name <input type="text" id="fname" placeholder="none, not stored in the symbol" spellcheck="false"></label>
+      <label title="Stored in the symbol, so the reader knows what the content is, also typed text such as text/markdown; empty or application/octet-stream stores none">Media type <input type="text" id="ftype" placeholder="none, not stored in the symbol" spellcheck="false"></label>
       <div class="fields">
         <div class="stack">
           <label>Palette <select id="pal"><option value="0">P2, two levels</option><option value="1">P3, three levels</option><option value="2" selected>P8, eight colors</option></select></label>
@@ -229,7 +231,7 @@
     </div>
   </section>
   <section class="card">
-    <h2>Symbol<small id="busy"></small></h2>
+    <h2>Symbol<small id="busy"></small><button id="share" title="Anyone with the link can open this symbol" hidden><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>Share as URL</button></h2>
     <div class="preview"><img id="preview" alt="Tessera symbol"></div>
     <p class="err" id="error" hidden></p>
     <table id="stats"></table>
@@ -370,16 +372,16 @@ const isUtf8 = (bytes) => {
   }
 };
 
-// SPEC 7.1: text, or a file as typed (with its media type) or binary; named only when the file name field is filled
+// SPEC 7.1: typed when the media type field is filled, also for typed text, else text or a binary file; named only when the file name field is filled
 function payload() {
   const name = $("fname").value.trim();
+  const type = $("ftype").value.trim();
   const named = name ? `${name}, ` : "";
-  if (!file) return { kind: 1, name, decoded: T.payload({ kind: 1, name, body: new TextEncoder().encode($("text").value) }), label: `${named}UTF-8 text` };
+  const body = file?.bytes ?? new TextEncoder().encode($("text").value);
+  if (type && type !== "application/octet-stream") return { kind: 2, name, decoded: T.payload({ kind: 2, name, type, body }), label: `${named}typed, ${type}` }; // binary says octet-stream already
   // a file the browser has no type for, such as source code, is text when it is UTF-8 without NUL bytes
-  if ((!file.type || file.type === "application/octet-stream") && isUtf8(file.bytes)) return { kind: 1, name, decoded: T.payload({ kind: 1, name, body: file.bytes }), label: `${named}UTF-8 text` };
-  const typed = file.type !== "application/octet-stream" && file.type.length < 256 && /^[\x21-\x7e]+$/.test(file.type); // binary says octet-stream already
-  const kind = typed ? 2 : 0;
-  return { kind, name, decoded: T.payload({ kind, name, type: file.type, body: file.bytes }), label: `${named}${typed ? `typed, ${file.type}` : "binary"}` };
+  const kind = !file || isUtf8(body) ? 1 : 0;
+  return { kind, name, decoded: T.payload({ kind, name, body }), label: `${named}${kind ? "UTF-8 text" : "binary"}` };
 }
 
 // "4:3", "4/3", "4x3" or a decimal like "1.85"
@@ -742,13 +744,13 @@ $("flip").addEventListener("click", () => {
 });
 
 function showFile() {
-  $("dropinfo").textContent = file?.info ?? "Drag & drop any file instead of text, or";
+  $("dropinfo").textContent = file ? `${file.name}, ${fmt(file.bytes.length)} bytes` : "Drag & drop any file instead of text, or";
   $("clearfile").hidden = !file;
   $("text").disabled = !!file;
 }
 async function setFile(f) {
-  file = f ? { bytes: new Uint8Array(await f.arrayBuffer()), type: f.type, info: `${f.name}, ${fmt(f.size)} bytes` } : null;
-  $("fname").value = f?.name ?? ""; // a file brings its name, which the field can change or clear
+  file = f ? { bytes: new Uint8Array(await f.arrayBuffer()), type: f.type, name: f.name } : null;
+  [$("fname").value, $("ftype").value] = [f?.name ?? "", f?.type ?? ""]; // a file brings its name and media type, which the fields can change or clear
   showFile();
   schedule();
 }
@@ -801,11 +803,11 @@ function freeSpot() {
   }
   return null;
 }
-function addHole({ name = "", logo = null, x, y, s, tone = "", tint = "#000000", linked = true } = {}) {
+function addHole({ name = "", logo = null, src = null, x, y, s, tone = "", tint = "#000000", linked = true } = {}) {
   const spot = x === undefined ? freeSpot() : [x, y, s];
   if (!spot) return toast("No room for another hole: make one smaller or remove one", true);
   const el = $("holetpl").content.firstElementChild.cloneNode(true);
-  const hole = { el, logo, name, x: spot[0], y: spot[1], s: spot[2], tone, tint, linked };
+  const hole = { el, logo, src, name, x: spot[0], y: spot[1], s: spot[2], tone, tint, linked }; // src: the image file as chosen, for share links
   const [mode, pick, link] = [".mode", ".tone input", ".link"].map((q) => el.querySelector(q));
   hole.syncTone = () => {
     mode.value = hole.tone;
@@ -829,7 +831,8 @@ function addHole({ name = "", logo = null, x, y, s, tone = "", tint = "#000000",
   };
   const setImage = async (f) => {
     try {
-      hole.logo = await trimmed(await decodeLogo(f));
+      const src = new Blob([await f.arrayBuffer()], { type: f.type }); // a copy, as a chosen file can change on disk
+      [hole.logo, hole.src] = [await trimmed(await decodeLogo(src)), src];
     } catch {
       return toast(`This browser cannot read ${f.name}, try PNG, JPEG, WebP or SVG`, true);
     }
@@ -838,7 +841,7 @@ function addHole({ name = "", logo = null, x, y, s, tone = "", tint = "#000000",
     schedule();
   };
   hole.clear = () => {
-    [hole.logo, hole.name] = [null, ""];
+    [hole.logo, hole.src, hole.name] = [null, null, ""];
     el.querySelector("input[type=file]").value = "";
     showImage();
     schedule();
@@ -864,19 +867,24 @@ $("addhole").addEventListener("click", () => addHole());
 // Undo and redo walk snapshots of every setting and hole, taken after each build and before each step.
 const fields = () => [...document.querySelectorAll("#writer [id]:is(input:not([type=file]), select, textarea)")];
 const snapshot = () => {
-  const values = fields().map((e) => (e.type === "checkbox" ? e.checked : e.value));
-  const hs = holes.map(({ x, y, s, name, logo, tone, tint, linked, el }) => ({ x, y, s, name, logo, tone, tint, linked, open: el.open }));
+  const values = Object.fromEntries(fields().map((e) => [e.id, e.type === "checkbox" ? e.checked : e.value])); // by id, so share links outlive new fields
+  if (pxAuto) delete values.px; // render() sets it, also in a build that started before the default logo came
+  const hs = holes.map(({ x, y, s, name, logo, src, tone, tint, linked, el }) => ({ x, y, s, name, logo, src, tone, tint, linked, open: el.open }));
   return { values, preset, pxAuto, file, holes: hs, key: JSON.stringify([values, preset, pxAuto, hs.map(({ x, y, s, name, tone, tint, linked }) => [x, y, s, name, tone, tint, linked])]) };
 };
 const same = (a, b) => a.key === b.key && a.file === b.file && a.holes.every((h, i) => h.logo === b.holes[i].logo);
 const hist = [];
 let at = -1;
+let base = null; // the default state, the start of the history, which a share link has none of
+let fromLink = false;
 function syncUndo() {
   $("undo").disabled = at <= 0;
   $("redo").disabled = at >= hist.length - 1;
 }
 function record() {
   const snap = snapshot();
+  if (at < 0 && !fromLink) base = snap;
+  $("share").hidden = !!base && same(snap, base); // only a deviating state is worth a link
   if (at >= 0 && same(snap, hist[at])) return;
   hist.splice(at + 1, Infinity, snap); // a new change drops the redo steps
   if (hist.length > 100) hist.shift(); // ponytail: 100 steps, each keeps its images alive
@@ -884,7 +892,7 @@ function record() {
   syncUndo();
 }
 function restore(snap) {
-  fields().forEach((e, i) => (e.type === "checkbox" ? (e.checked = snap.values[i]) : (e.value = snap.values[i])));
+  fields().forEach((e) => e.id in snap.values && (e[e.type === "checkbox" ? "checked" : "value"] = snap.values[e.id])); // a share link from before a field keeps its default
   [preset, pxAuto, file] = [snap.preset, snap.pxAuto, snap.file];
   showFile();
   for (const h of holes.splice(0)) h.el.remove();
@@ -905,16 +913,50 @@ document.addEventListener("keydown", (e) => {
   step(k === "y" || e.shiftKey ? 1 : -1);
 });
 
-const first = addHole({ name: "delange.png" });
-const isDefault = () => first.name === "delange.png" && !first.logo; // the user has not picked another image yet
-fetch("https://delange.dev/images/delange.png")
-  .then((r) => r.blob())
-  .then(createImageBitmap)
-  .then(trimmed)
-  .then((b) => {
-    if (isDefault()) [first.logo, hist.length, at] = [b, 0, -1]; // the default image is the start of the history
-    schedule();
-  }, () => isDefault() && first.clear());
+// Share links keep the writer state in the #fragment, which browsers never send to the server: brotli compressed JSON, see README.md
+const b64 = { alphabet: "base64url", omitPadding: true };
+const brotli = () => import("./vendor/brotli/brotli.js");
+// UTF-8 bytes, such as an SVG, travel as text, which brotli compresses far better than base64; the BOM stays
+const bytesField = (bytes) => (isUtf8(bytes) ? { text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) } : { data: bytes.toBase64() });
+const fieldBytes = (o) => (o.text !== undefined ? new TextEncoder().encode(o.text) : Uint8Array.fromBase64(o.data));
+async function pack() {
+  const { values, preset, pxAuto, file, holes: hs } = snapshot();
+  const state = {
+    v: 1, values, preset, pxAuto,
+    file: file && { name: file.name, type: file.type, ...bytesField(file.bytes) },
+    holes: await Promise.all(hs.map(async ({ x, y, s, name, tone, tint, linked, src }) => ({ x, y, s, name, tone, tint, linked, image: src && { type: src.type, ...bytesField(await src.bytes()) } }))),
+  };
+  return (await (await brotli()).compress(new TextEncoder().encode(JSON.stringify(state)))).toBase64(b64);
+}
+// A snapshot for restore(), with the images decoded as when they were chosen
+async function unpack(data) {
+  const json = await (await brotli()).decompress(Uint8Array.fromBase64(data, b64), T.LIMIT);
+  if (!json) throw new Error("share link decodes to more than 16 MiB");
+  const s = JSON.parse(new TextDecoder().decode(json));
+  if (s.v !== 1) throw new Error(`share link version ${s.v}`);
+  const holes = await Promise.all(s.holes.map(async ({ image, ...h }) => {
+    const src = image && new Blob([fieldBytes(image)], { type: image.type });
+    return { ...h, src, logo: src && (await trimmed(await decodeLogo(src))) };
+  }));
+  return { ...s, values: { ...s.values }, file: s.file && { name: s.file.name, type: s.file.type, bytes: fieldBytes(s.file) }, holes };
+}
+
+// A share link replaces the default state and starts the history, so the default logo is not even fetched
+const shared = location.hash.startsWith("#w=") && (await unpack(location.hash.slice(3)).catch((e) => (console.error(e), toast("This share link is broken", true), null)));
+if (shared) {
+  fromLink = true;
+  restore(shared);
+} else {
+  const first = addHole({ name: "delange.svg" });
+  const isDefault = () => first.name === "delange.svg" && !first.logo; // the user has not picked another image yet
+  fetch("https://delange.dev/images/delange.svg")
+    .then((r) => r.blob())
+    .then((src) => Promise.all([src, decodeLogo(src).then(trimmed)]))
+    .then(([src, b]) => {
+      if (isDefault()) [first.logo, first.src, hist.length, at] = [b, src, 0, -1]; // the default image is the start of the history
+      schedule();
+    }, () => isDefault() && ([hist.length, at] = [0, -1], first.clear())); // offline, the empty hole is the default
+}
 
 function download(blob, ext) {
   if (!blob) return;
@@ -933,6 +975,29 @@ $("copy").addEventListener("click", async () => {
     toast("Copied the image");
   } catch (e) {
     toast(`Copy failed: ${e.message}`, true);
+  }
+});
+// Copy buttons confirm on themselves, keeping their width so the layout holds still
+const check = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+function copied(button, label) {
+  button.original ??= button.innerHTML;
+  button.style.minWidth ||= `${button.offsetWidth}px`;
+  button.innerHTML = check + label;
+  clearTimeout(button.timer);
+  button.timer = setTimeout(() => ((button.innerHTML = button.original), (button.style.minWidth = "")), 2000);
+}
+$("share").addEventListener("click", async () => {
+  // Safari only allows clipboard writes that start in the click, so the item gets the link as a promise
+  const link = pack().then((data) => {
+    history.replaceState(null, "", `#w=${data}`);
+    return new Blob([location.href], { type: "text/plain" });
+  });
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": link })]);
+    copied($("share"), "Link copied!");
+  } catch (e) {
+    console.error(e);
+    toast("Failed to copy. Copy the link from the address bar instead.", true);
   }
 });
 // The symbol is stored only while the page is open, so typed data does not linger in the browser.
@@ -1118,7 +1183,7 @@ $("mode").addEventListener("click", () => {
   history.replaceState(null, "", reader ? "#reader" : location.pathname + location.search);
   setMode(reader);
 });
-addEventListener("hashchange", () => setMode(location.hash === "#reader"));
+addEventListener("hashchange", () => (location.hash.startsWith("#w=") ? location.reload() : setMode(location.hash === "#reader"))); // a share link pasted into this tab loads
 setMode(location.hash === "#reader");
 </script>
 </body>

@@ -27,6 +27,18 @@ Status: draft spec, a browser writer and a browser reader. License: [BSD 3-Claus
 - [tools/burst_sim.py](tools/burst_sim.py): interleaver comparison under 2D burst damage.
 - [tools/ecc_sim.py](tools/ecc_sim.py): Reed-Solomon against LDPC on a modeled camera channel, the basis of the error correction decision.
 
+## Share links
+
+The writer's Share as URL button copies a link that opens the writer in the same state, kept in the #fragment, which browsers never send to the server.
+The fragment is `#w=`, then base64url without padding of brotli compressed UTF-8 JSON: `{"v": 1, "values": {}, "preset": "4:3", "pxAuto": true, "file": null, "holes": []}`.
+`values` maps the ids of the writer's fields in index.html to their values, all strings but the boolean `boost`, such as `text`, `fname`, `ftype`, `pal` (`"0"` to `"2"` for P2 to P8), `level` (`"0"` to `"3"` for E6 to E50), `ink`, `px`, `quiet` and `aspect`; a missing id keeps its default.
+`preset` is the aspect ratio chip, which a filled `aspect` overrides, and `pxAuto` true picks the pixels per module in place of `px`.
+`file`, the payload file in place of `text`, is `{"name", "type"}` plus its bytes, or null.
+Bytes that are UTF-8, such as an SVG, are a `text` string, which brotli compresses well, and other bytes are `data` in standard base64.
+A hole is `{"x", "y", "s", "name", "tone", "tint", "linked", "image"}`: its center as fractions of the width and height, its size as a fraction of the shorter side, its label, `tone` `""`, `"gray"` or `"ink"`, the `tint` used while `linked` to the ink is false, and `image` as `{"type"}` plus the bytes of the original image file, or null.
+[preview.png.url](preview.png.url) holds the share link that writes [preview.png](preview.png): open it to start from the link preview.
+In Python, with the brotli package that python/tessera.py uses: `"https://delange.dev/tessera/#w=" + base64.urlsafe_b64encode(brotli.compress(json.dumps(state).encode())).decode().rstrip("=")`.
+
 ## Reader story
 
 A new symbology lives or dies by its reader, not its format.
