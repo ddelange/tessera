@@ -1,4 +1,4 @@
-// Tessera symbology, SPEC.md v0.2: layout, encoder, and a grid decoder without error correction yet.
+// Tessera symbology, SPEC.md v0.5: layout, encoder, and a grid decoder without error correction yet.
 // Self test: node tessera.js
 
 export const PALETTE_SIZES = [2, 3, 8]; // palette code -> number of symbols
@@ -81,9 +81,10 @@ function leb128(v) {
   return out;
 }
 
-// Part A: 4 data + 4 parity bytes. Part B (32 bit dimensions when wide, hole records) has 1:1 parity.
+// Part A: 4 data + 4 parity bytes. Part B (32 bit dimensions when wide, 4 byte hole records) has 1:1 parity.
 export const isWide = (W, H) => Math.max(W, H) > 4095;
-export const headerLength = (wide, nh) => 8 + 2 * ((wide ? 8 : 0) + nh * (wide ? 16 : 8));
+export const headerLength = (wide, nh) => 8 + 2 * ((wide ? 8 : 0) + 4 * nh);
+export const holeGrid = (W, H) => [Math.floor(W / 256) + 1, Math.floor(H / 256) + 1]; // SPEC 4.5: hole fields are multiples of ux, uy
 const PALETTE_COLUMNS = [0, 4, 4]; // palette block width per palette code
 export const minSide = (pal, nh) => headerLength(false, nh) + PALETTE_COLUMNS[pal] + 17;
 const overlap = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
@@ -107,9 +108,11 @@ export function layout(W, H, holes = [], pal = 0) {
     [W - 9, H - 9, W - 5, H - 5], // corner alignment pattern
   ];
   const holeRects = holes.map(([x, y, w, h]) => [x, y, x + w - 1, y + h - 1]);
+  const [ux, uy] = holeGrid(W, H);
   holes.forEach(([x, y, w, h], i) => {
     const r = holeRects[i];
     if (w < 1 || h < 1 || x < 0 || y < 0 || r[2] >= W || r[3] >= H) throw new Error(`hole ${i + 1} is outside the symbol`);
+    if (x % ux || w % ux || y % uy || h % uy) throw new Error(`hole ${i + 1} is off the hole grid of ${ux} × ${uy} modules`);
     if (fixed.some((f) => overlap(r, f))) throw new Error(`hole ${i + 1} covers a finder, header band or the corner pattern`);
     if (holeRects.slice(0, i).some((o) => overlap(r, o))) throw new Error(`hole ${i + 1} overlaps another hole`);
     if (i && (y < holes[i - 1][1] || (y === holes[i - 1][1] && x < holes[i - 1][0]))) throw new Error("holes must be sorted by y, then x");
@@ -327,15 +330,13 @@ export function contentStream({ codec, kind, encoded, decoded }) {
 const u32 = (v) => [v >>> 24, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff];
 const readU32 = (b, i) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
 
-const u16 = (v) => [v >>> 8, v & 0xff];
-const readU16 = (b, i) => (b[i] << 8) | b[i + 1];
-
 function headerBytes(W, H, pal, level, holes) {
   const wide = isWide(W, H);
   const [w, h] = wide ? [0, 0] : [W, H]; // 0 x 0: the 32 bit dimensions follow in part B
   const a = [(1 << 6) | (pal << 4) | (level << 2) | holes.length, w >> 4, ((w & 15) << 4) | (h >> 8), h & 0xff];
   const bytes = [...a, ...rsParity(a, 4)];
-  const b = [...(wide ? [...u32(W), ...u32(H)] : []), ...holes.flatMap((r) => r.flatMap(wide ? u32 : u16))];
+  const [ux, uy] = holeGrid(W, H);
+  const b = [...(wide ? [...u32(W), ...u32(H)] : []), ...holes.flatMap(([x, y, w, h]) => [x / ux, y / uy, w / ux, h / uy])];
   if (b.length) bytes.push(...b, ...rsParity(b, b.length));
   const sc = scramblerBytes(bytes.length);
   return Uint8Array.from(bytes, (v, i) => v ^ sc[i]);
@@ -473,8 +474,9 @@ export async function decodeGrid(grid, W, H, iterations = 50) {
   if (hb.length > 8 && !rsValid(hb.subarray(8), (hb.length - 8) / 2)) throw new Error("header part B invalid");
   const [hw, hh] = wide ? [readU32(hb, 8), readU32(hb, 12)] : [w, h];
   if (pal === 3 || hw !== W || hh !== H || wide !== isWide(W, H)) throw new Error("header does not match the grid");
-  const [read, size, off] = wide ? [readU32, 4, 16] : [readU16, 2, 8];
-  const holes = Array.from({ length: nh }, (_, i) => [0, 1, 2, 3].map((f) => read(hb, off + 4 * size * i + size * f)));
+  const [ux, uy] = holeGrid(W, H);
+  const off = wide ? 16 : 8;
+  const holes = Array.from({ length: nh }, (_, i) => [ux, uy, ux, uy].map((u, f) => hb[off + 4 * i + f] * u));
 
   const L = layout(W, H, holes, pal);
   const order = dataOrder(L);
@@ -552,6 +554,14 @@ export async function selfTest() {
   check(crc32(new TextEncoder().encode("123456789")) === 0xcbf43926, "crc32 check value");
   // numbers from tools/capacity.py
   check(layout(25, 25).M === 264 && layout(29, 29, [], 2).M === 408, "minimum symbols");
+  check(minSide(0, 3) === 49 && minSide(2, 1) === 37 && layout(37, 37, [[20, 20, 8, 8]], 2).N === 16, "8 header bytes per hole");
+  let offGrid = "";
+  try {
+    layout(257, 257, [[101, 60, 40, 30]]); // the hole grid is 2 x 2 modules
+  } catch (e) {
+    offGrid = e.message;
+  }
+  check(offGrid.includes("off the hole grid"), "holes off the hole grid are rejected");
   for (const [W, H, pal, level, want] of [[25, 25, 0, 2, 17], [29, 29, 2, 2, 107], [177, 177, 1, 3, 2808], [800, 600, 0, 2, 43796], [8000, 6000, 2, 3, 8761468]])
     check(payloadCapacity(dataCapacity(layout(W, H, [], pal).M, pal, level)) === want, `capacity ${W}x${H}`);
   const text = new TextEncoder().encode("https://example.com/ ".repeat(40));
@@ -567,7 +577,7 @@ export async function selfTest() {
           n++;
         }
   const url = new TextEncoder().encode("https://ex.am/p/8f3k"); // 20 bytes, fits 25x25 P2 E6
-  for (const [W, pal, holes, length] of [[25, 0, [], 25], [29, 2, [], 29], [70000, 0, [[30000, 30, 100, 20]], 80]]) {
+  for (const [W, pal, holes, length] of [[25, 0, [], 25], [29, 2, [], 29], [256, 0, [[0, 100, 256, 20]], 256], [257, 0, [[100, 60, 40, 30]], 257], [70000, 0, [[30140, 30, 274, 20]], 80]]) {
     const sym = encode({ stream: contentStream({ codec: 0, kind: 1, encoded: url, decoded: url }), W, H: length, pal, level: 0, holes });
     const out = await decodeGrid(sym.grid, sym.W, sym.H);
     check(hex(out.decoded) === hex(url) && hex(out.holes.flat()) === hex(holes.flat()), `round trip ${W}x${length}`);

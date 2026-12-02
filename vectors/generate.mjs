@@ -17,7 +17,8 @@ const clean = [
   ["p2-hole-typed", 96, 72, 0, 2, [[38, 28, 20, 16]], 0, 2, typed("application/octet-stream", binary)],
   ["p2-e6-ldpc", 96, 72, 0, 0, [], 2, 1, prose],
   ["p8-two-holes-brotli", 120, 90, 2, 3, [[30, 40, 16, 12], [70, 40, 20, 12]], 2, 1, prose],
-  ["p2-wide-hole", 4100, 73, 0, 1, [[2000, 30, 40, 20]], 0, 0, binary],
+  ["p2-wide-hole", 4100, 73, 0, 1, [[2006, 30, 34, 20]], 0, 0, binary],
+  ["p2-hole-grid", 512, 64, 0, 0, [[249, 24, 30, 24]], 0, 0, binary], // hole grid of 3 x 1 modules, at the side where it steps up
 ];
 
 const vectors = [];

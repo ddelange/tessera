@@ -1,4 +1,4 @@
-# Tessera symbology, draft v0.4
+# Tessera symbology, draft v0.5
 
 Status: brainstorm draft, not frozen. License: BSD 3-Clause (`LICENSE`).
 The data is protected by LDPC, the header and symbols under 4096 data bits by Reed-Solomon (section 7.3, Appendix A).
@@ -103,7 +103,7 @@ Header bits use palette symbol 0 for 0 and the darkest symbol for 1.
 A reader of a module grid reads any nonzero symbol in a header module as 1.
 Swatch `k` shows palette symbol `k mod size`, where size is 2, 3 or 8.
 
-The symbol MUST satisfy `W >= G + 17` and `H >= G + 17`: without holes, at least 25×25 in P2 and 29×29 in P3 and P8.
+The symbol MUST satisfy `W >= G + 17` and `H >= G + 17`: without holes, at least 25×25 in P2 and 29×29 in P3 and P8, and 8 more per side for each hole.
 
 ### 4.4 Alignment patterns
 
@@ -136,8 +136,11 @@ Every other pattern is omitted when its footprint `[x-2, x+2] × [y-2, y+2]` int
 ### 4.5 Holes
 
 A hole is a rectangle `(hx, hy, hw, hh)` with `hw >= 1` and `hh >= 1`, covering `[hx, hx+hw-1] × [hy, hy+hh-1]`.
+Holes lie on the hole grid of `ux = floor(W / 256) + 1` by `uy = floor(H / 256) + 1` modules, so each field of a hole record is below 256 and fits one byte (section 6).
+In symbols below 256 modules per side the grid is the module grid.
 
 - A symbol MAY declare up to 3 holes.
+- `hx` and `hw` MUST be multiples of `ux`, `hy` and `hh` multiples of `uy`.
 - Holes MUST lie inside the symbol.
 - Holes MUST NOT intersect a finder corner, a band, the corner pattern or each other.
 - The holes together MUST NOT cover more than a quarter of `W × H`.
@@ -222,10 +225,10 @@ A wide symbol writes 0 in both 12 bit fields and carries its size in part B.
 Part B is present when the symbol is wide or `nh > 0`. Its data is, in order:
 
 - for a wide symbol, `W` and `H` as u32;
-- `nh` hole records (`hx`, `hy`, `hw`, `hh`), as u16, or as u32 in a wide symbol.
+- `nh` hole records of 4 bytes: `hx / ux`, `hy / uy`, `hw / ux`, `hh / uy` (section 4.5).
 
 Part B data is followed by as many RS parity bytes as it has data bytes.
-So `N = 8 + 16*nh`, or `N = 24 + 32*nh` for a wide symbol.
+So `N = 8 + 8*nh`, or `N = 24 + 8*nh` for a wide symbol.
 
 Header parity is computed first, then the `N` header bytes are XORed with scrambler output bytes 0 to `N-1` (section 7.5, starting from the seed), so a uniform band never decodes as a valid header.
 Both bands carry the same `N` bytes.
@@ -418,10 +421,10 @@ If band A and band B decode to different valid headers, a reader MAY try both; t
 - Encode the payload with every codec and keep the smallest, `none` included. Use zopfli for deflate-raw and quality 11 for brotli.
 - Pick the smallest `W × H` with the requested aspect ratio, palette, level and holes whose capacity `K` fits the content stream. `tools/capacity.py` implements the layout and capacity rules.
 - Writers SHOULD raise the ECC level when the content stream still fits the same `W × H`.
-- Creator tools SHOULD take holes as fractions of the symbol size, so they scale with it.
+- Creator tools SHOULD take holes as fractions of the symbol size, so they scale with it, and round them to the hole grid (section 4.5).
 - A symbol for photos SHOULD match the sensor aspect ratio (4:3); screens and projectors suit 16:9.
 - E25 is a sensible default. E6 suits screen captures, scans and lossless images, E12 clean print, E50 rough surfaces and outdoor use.
-- Holes cost only their area and 16 header bytes each (32 in a wide symbol), no parity.
+- Holes cost only their area and 8 header bytes each, no data parity.
 - Symbols for machines at 1 pixel per module need a lossless image format: PNG allows 2^31 − 1 pixels per side, JPEG and lossy WebP destroy single pixel modules.
 - Screens and projectors SHOULD show the symbol at an integer number of device pixels per module, without resampling.
 - Single chip DLP projectors and PWM dimmed screens produce color bands on rolling shutter cameras; prefer 3 chip or laser projectors, and readers SHOULD expose for at least one frame period.
@@ -521,6 +524,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 - **Why 7×7 finders:** finding the symbol comes first, at the resolution limit of about 3 pixels per module, where a 7 module finder spans about 21 pixels. The 3 module center keeps the 1:1:3:1:1 runs rare in scrambled data and distinct from the 5×5 alignment patterns. Their fixed cost only matters on the smallest symbols.
 - **Why the header is black and white in every palette:** it is read before the palette is known and before any color calibration, it is the single point of failure, and photo formats store color at half resolution. A color header would save area only on the smallest color symbols.
 - **Why one layout and no micro symbols:** a single finder layout like Micro QR would shrink the smallest symbols, but short payloads are better served by QR Code, which every phone camera reads.
+- **Why hole records on a grid of 1/256 of each side:** a reader needs the holes before it can order the data modules, so they stay in the header, where every byte lengthens both bands and with them the smallest symbol in both directions. A byte per field halves the cost of 16 bit records and quarters that of 32 bit ones, one record format serves narrow and wide symbols, and holes stay exact to the module below 256 modules per side. 6 bit fields would shorten the bands by 2 more modules per hole, but put hole edges 4 times further apart. A record is as long as part A and has the same parity.
 - **Why 12 bit dimensions with a 32 bit escape:** small symbols carry an 8 byte header, while line scan rolls of any length and lossless images at 1 pixel per module can still exceed 4095 modules per side.
 - **Why no zero parity level:** a lossless channel can carry the file itself, and every optical channel has isolated defects. E6 repairs them for 1/16 of the area.
 - **Why no base64:** the symbol carries bytes natively; base64 adds 33%.

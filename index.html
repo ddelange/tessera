@@ -283,6 +283,8 @@ function syncHoleRows(aspect, frame) {
 
 function holesFor(W, H, specs) {
   const S = Math.min(W, H);
+  const [ux, uy] = T.holeGrid(W, H);
+  const snap = (v, u, min = 0) => Math.max(min, Math.round(v / u) * u); // SPEC 4.5: holes lie on the hole grid
   return specs
     .map((s) => {
       let hw = Math.max(1, Math.round(S * s.w));
@@ -293,7 +295,7 @@ function holesFor(W, H, specs) {
         if ((hw - 2) / (hh - 2) > ar) hw = Math.max(3, Math.round((hh - 2) * ar) + 2);
         else hh = Math.max(3, Math.round((hw - 2) / ar) + 2);
       }
-      return { rect: [Math.round(W * s.x - hw / 2), Math.round(H * s.y - hh / 2), hw, hh], logo: s.logo, n: s.n };
+      return { rect: [snap(W * s.x - hw / 2, ux), snap(H * s.y - hh / 2, uy), snap(hw, ux, ux), snap(hh, uy, uy)], logo: s.logo, n: s.n };
     })
     .sort((a, b) => a.rect[1] - b.rect[1] || a.rect[0] - b.rect[0]); // SPEC 4.5 sorts hole records by y, then x
 }

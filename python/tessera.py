@@ -3,7 +3,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["brotli>=1.2", "numpy"]  # brotli output_buffer_limit bounds decoding
 # ///
-"""Independent Tessera (SPEC.md draft v0.2) reference writer and reader, on module grids.
+"""Independent Tessera (SPEC.md draft v0.5) reference writer and reader, on module grids.
 
 Usage:
   tessera.py check vectors/vectors.json   run the writer and reader conformance checks (SPEC 11)
@@ -281,7 +281,11 @@ def scrambler(count):
 
 
 def header_len(W, H, nh):  # 6: N
-    return 24 + 32 * nh if W > 4095 or H > 4095 else 8 + 16 * nh
+    return (24 if W > 4095 or H > 4095 else 8) + 8 * nh
+
+
+def hole_grid(W, H):  # 4.5: ux, uy
+    return W // 256 + 1, H // 256 + 1
 
 
 def grid_positions(A):  # 4.4
@@ -312,8 +316,10 @@ def layout(W, H, pal, holes):
     # 4.5 hole rules
     if len(holes) > 3 or holes != sorted(holes, key=lambda h: (h[1], h[0])):
         raise ValueError('more than 3 holes or holes not sorted (4.5)')
+    ux, uy = hole_grid(W, H)
     for k, (hx, hy, hw, hh) in enumerate(holes):
-        if hw < 1 or hh < 1 or hx + hw > W or hy + hh > H or any(overlaps(hr[k], o) for o in corners + bands + [cp] + hr[:k]):
+        if hw < 1 or hh < 1 or hx + hw > W or hy + hh > H or any(overlaps(hr[k], o) for o in corners + bands + [cp] + hr[:k]) \
+                or hx % ux or hw % ux or hy % uy or hh % uy:
             raise ValueError(f'hole {holes[k]} breaks 4.5')
     if 4 * sum(h[2] * h[3] for h in holes) > W * H:
         raise ValueError('holes cover more than a quarter (4.5)')
@@ -430,9 +436,9 @@ def header_bytes(W, H, pal, level, holes):  # 6, before scrambling
     wide = W > 4095 or H > 4095
     a = [0x40 | pal << 4 | level << 2 | len(holes)] + list((0 if wide else W << 12 | H).to_bytes(3, 'big'))
     b = list(W.to_bytes(4, 'big') + H.to_bytes(4, 'big')) if wide else []
-    for h in holes:
-        for v in h:
-            b += v.to_bytes(4 if wide else 2, 'big')
+    ux, uy = hole_grid(W, H)
+    for hx, hy, hw, hh in holes:  # one byte per field, in hole grid units
+        b += [hx // ux, hy // uy, hw // ux, hh // uy]
     return a + rs_parity(a, 4).tolist() + (b + rs_parity(b, len(b)).tolist() if b else [])
 
 
@@ -484,7 +490,7 @@ def read_header(g):
     H, W = g.shape
     if W < 25 or H < 25:
         return None
-    scr = scrambler(120)
+    scr = scrambler(48)  # 6: the longest header, wide with 3 holes
 
     def band(k, lo, hi):  # header bytes lo..hi-1, nonzero module = 1 (4.3), unscrambled
         out = []
@@ -504,7 +510,7 @@ def read_header(g):
         wide = w12 == 0
         if not wide and (w12, h12) != (W, H):
             continue
-        N = header_len(W, H, nh) if not wide else 24 + 32 * nh
+        N = header_len(W, H, nh) if not wide else 24 + 8 * nh
         if N == 8:
             holes = []
         elif 8 + N > min(W, H):
@@ -516,9 +522,8 @@ def read_header(g):
                     w32, h32, d = int.from_bytes(bytes(d[:4]), 'big'), int.from_bytes(bytes(d[4:8]), 'big'), d[8:]
                     if max(w32, h32) <= 4095 or (w32, h32) != (W, H):
                         continue
-                f = 4 if wide else 2
-                vals = [int.from_bytes(bytes(d[k:k + f]), 'big') for k in range(0, len(d), f)]
-                holes = [tuple(vals[k:k + 4]) for k in range(0, len(vals), 4)]
+                ux, uy = hole_grid(W, H)
+                holes = [(d[k] * ux, d[k + 1] * uy, d[k + 2] * ux, d[k + 3] * uy) for k in range(0, len(d), 4)]
                 break
             else:
                 continue

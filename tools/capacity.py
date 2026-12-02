@@ -18,9 +18,9 @@ LEVELS = ["E6", "E12", "E25", "E50"]  # parity fraction 2**code / 16
 
 
 def header_bytes(W, H, holes):
-    """Part A is 4 data + 4 parity bytes; part B (32 bit dimensions, hole records) adds its own 1:1 parity."""
+    """Part A is 4 data + 4 parity bytes; part B (32 bit dimensions, 4 byte hole records) adds its own 1:1 parity."""
     wide = max(W, H) > 4095
-    part_b = (8 if wide else 0) + len(holes) * (16 if wide else 8)
+    part_b = (8 if wide else 0) + 4 * len(holes)
     return 8 + 2 * part_b
 
 
@@ -53,9 +53,11 @@ def reserved_grid(W, H, holes=(), pal="P2"):
     hole_rects = [(x, y, x + w - 1, y + h - 1) for x, y, w, h in holes]
     if sum(w * h for _, _, w, h in holes) * 4 > W * H:
         raise ValueError("holes cover more than 1/4 of the symbol")
-    for i, r in enumerate(hole_rects):
-        if r[0] < 0 or r[1] < 0 or r[2] >= W or r[3] >= H or any(overlap(r, f) for f in fixed + hole_rects[:i]):
-            raise ValueError(f"hole {r} out of bounds, overlapping, or over a reserved area")
+    ux, uy = W // 256 + 1, H // 256 + 1  # hole grid
+    for i, (r, (x, y, w, h)) in enumerate(zip(hole_rects, holes)):
+        if r[0] < 0 or r[1] < 0 or r[2] >= W or r[3] >= H or any(overlap(r, f) for f in fixed + hole_rects[:i]) \
+                or x % ux or w % ux or y % uy or h % uy:
+            raise ValueError(f"hole {r} out of bounds, overlapping, over a reserved area or off the {ux} x {uy} hole grid")
     grid = bytearray(W * H)
     for x0, y0, x1, y1 in fixed + hole_rects:
         for y in range(y0, y1 + 1):
@@ -173,7 +175,7 @@ def main():
 assert centers(21) == [6, 14] and centers(45) == [6, 38] and centers(77) == [6, 38, 70]
 assert free_modules(25, 25) == 25 * 25 - 3 * 64 - 2 * 8 * 9 - 25  # only the corner alignment pattern fits
 assert free_modules(29, 29, pal="P8") == 29 * 29 - 3 * 64 - 2 * 12 * 9 - 25
-assert header_bytes(4095, 25, []) == 8 and header_bytes(4096, 25, []) == 24 and header_bytes(100, 100, [(40, 40, 9, 9)]) == 24
+assert header_bytes(4095, 25, []) == 8 and header_bytes(4096, 25, []) == 24 and header_bytes(100, 100, [(40, 40, 9, 9)]) == 16
 assert payload_capacity(8 * 255, "P2", "E12") == 223 - 9  # two 2 byte varints
 
 if __name__ == "__main__":
