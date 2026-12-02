@@ -15,6 +15,7 @@ const clean = [
   ["p3-deflate", 64, 48, 1, 1, [], 1, 1, prose],
   ["p3-ldpc-deflate", 96, 64, 1, 1, [], 1, 1, prose],
   ["p2-hole-typed", 96, 72, 0, 2, [[38, 28, 20, 16]], 0, 2, typed("application/octet-stream", binary)],
+  ["p2-e6-ldpc", 96, 72, 0, 0, [], 2, 1, prose],
   ["p8-two-holes-brotli", 120, 90, 2, 3, [[30, 40, 16, 12], [70, 40, 20, 12]], 2, 1, prose],
   ["p2-wide-hole", 4100, 73, 0, 1, [[2000, 30, 40, 20]], 0, 0, binary],
 ];
@@ -49,6 +50,11 @@ const orders = new Map();
 await variant("p2-hole-typed", "flips: 1.5% of the data modules inverted (LDPC)", (grid, sym) => {
   const data = dataModules(sym);
   const count = Math.floor(data.length * 0.015);
+  for (let k = 0; k < count; k++) grid[data[Math.floor(((k + 0.5) * data.length) / count)]] ^= 1;
+});
+await variant("p2-e6-ldpc", "flips: 0.2% of the data modules inverted (LDPC)", (grid, sym) => {
+  const data = dataModules(sym);
+  const count = Math.floor(data.length * 0.002);
   for (let k = 0; k < count; k++) grid[data[Math.floor(((k + 0.5) * data.length) / count)]] ^= 1;
 });
 await variant("p8-two-holes-brotli", "flips: 1% of the data modules with one color channel inverted (LDPC)", (grid, sym) => {

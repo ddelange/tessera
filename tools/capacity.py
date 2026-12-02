@@ -95,18 +95,19 @@ def varint_len(v):
 
 
 LDPC_MIN_BITS = 4096
-NB = {"E6": 48, "E12": 24, "E25": 12, "E50": 6}  # LDPC base columns, code rate (nb - 3) / nb
+NB = {"E6": 48, "E12": 48, "E25": 24, "E50": 24}  # LDPC base matrix columns
+MB = {"E6": 3, "E12": 6, "E25": 6, "E50": 12}  # LDPC base matrix rows, code rate (nb - mb) / nb
 
 
 def ldpc_codewords(T, level):
     """SPEC 7.2: (n, Z, s, k) per LDPC codeword."""
-    nb, B = NB[level], -(-T // 8192)
+    nb, mb, B = NB[level], MB[level], -(-T // 8192)
     out = []
     for i in range(B):
         n = T // B + (i < T % B)
         Z = -(-n // nb)
         s = nb * Z - n
-        out.append((n, Z, s, (nb - 3) * Z - s))
+        out.append((n, Z, s, (nb - mb) * Z - s))
     return out
 
 

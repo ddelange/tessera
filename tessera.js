@@ -163,16 +163,17 @@ export function blocks(C, level) {
 
 // SPEC 7.2: symbols with T >= 4096 data bits use LDPC codewords of 4096 to 8192 bits, smaller ones Reed-Solomon
 export const LDPC_MIN_BITS = 4096;
-const NB = [48, 24, 12, 6]; // base matrix columns by level, code rate (nb - 3) / nb
+const NB = [48, 48, 24, 24]; // base matrix columns by level
+const MB = [3, 6, 6, 12]; // base matrix rows by level, code rate (nb - mb) / nb
 
 export function ldpcCodewords(T, level) {
-  const nb = NB[level];
+  const [nb, mb] = [NB[level], MB[level]];
   const B = Math.ceil(T / 8192);
   return Array.from({ length: B }, (_, i) => {
     const n = Math.floor(T / B) + (i < T % B ? 1 : 0);
     const Z = Math.ceil(n / nb);
     const s = nb * Z - n;
-    return { nb, n, Z, s, k: (nb - 3) * Z - s };
+    return { nb, mb, n, Z, s, k: (nb - mb) * Z - s };
   });
 }
 
@@ -182,11 +183,13 @@ export function dataCapacity(M, pal, level) {
   return blocks(Math.floor(T / 8), level).reduce((k, [n, p]) => k + n - p, 0);
 }
 
-// SPEC 7.3.1: shifts [a, b, d] of every information column, from xorshift32 with a 4-cycle check
-const shiftCache = new Map();
-export function ldpcShifts(nb, Z) {
-  const key = nb * 65536 + Z;
-  if (!shiftCache.has(key)) {
+// SPEC 7.3.1: the nonempty blocks [row, shift] of every block column: information columns with shifts from
+// xorshift32 and a 4-cycle check, then the dual diagonal P0 .. P(mb-1)
+const blockCache = new Map();
+export function ldpcBlocks(nb, mb, Z) {
+  const key = `${nb} ${mb} ${Z}`;
+  if (!blockCache.has(key)) {
+    const x = mb >> 1;
     let s = (0x2545f491 + 65536 * nb + Z) >>> 0 || 1;
     const next = () => {
       s ^= s << 13;
@@ -194,73 +197,79 @@ export function ldpcShifts(nb, Z) {
       s ^= s << 5;
       return (s >>> 0) % Z;
     };
-    const used = [new Set([0, 1]), new Set([0, Z - 1]), new Set([0])]; // differences of rows 0-1, 1-2, 0-2
-    const out = new Int32Array(3 * (nb - 3));
-    for (let c = 0; c < nb - 3; c++) {
-      let abd, diffs;
-      for (let tries = 0; ; tries++) {
-        abd = [next(), next(), next()];
-        diffs = [(abd[0] - abd[1] + Z) % Z, (abd[1] - abd[2] + Z) % Z, (abd[0] - abd[2] + Z) % Z];
-        if (diffs.every((v, r) => !used[r].has(v))) break;
-        if (tries === 65535) throw new Error(`no 4-cycle free shifts for nb ${nb}, Z ${Z}`); // never at the sizes of SPEC 7.2
+    const used = new Map(); // row pair q < r -> differences in use
+    const D = (q, r) => used.get(q * mb + r) ?? used.set(q * mb + r, new Set([0])).get(q * mb + r);
+    D(0, x).add(1);
+    D(x, mb - 1).add(Z - 1);
+    const cols = [];
+    for (let c = 0; c < nb - mb; c++) {
+      const rows = [...new Set([c, c + 1, c + 2, c + 4].map((r) => r % mb))].sort((a, b) => a - b);
+      for (let draws = 0; ; draws++) {
+        if (draws === 65536) throw new Error(`no 4-cycle free shifts for nb ${nb}, mb ${mb}, Z ${Z}`); // never at the sizes of SPEC 7.2
+        const sh = rows.map(() => next());
+        const diffs = [];
+        for (let a = 0; a < rows.length; a++) for (let b = a + 1; b < rows.length; b++) diffs.push([rows[a], rows[b], (sh[a] - sh[b] + Z) % Z]);
+        if (diffs.some(([q, r, d]) => D(q, r).has(d))) continue;
+        diffs.forEach(([q, r, d]) => D(q, r).add(d));
+        cols.push(rows.map((r, i) => [r, sh[i]]));
+        break;
       }
-      diffs.forEach((v, r) => used[r].add(v));
-      out.set(abd, 3 * c);
     }
-    shiftCache.set(key, out);
+    cols.push([[0, 1], [x, 0], [mb - 1, 1]]); // P0
+    for (let i = 1; i < mb; i++) cols.push([[i - 1, 0], [i, 0]]); // Pi
+    blockCache.set(key, cols);
   }
-  return shiftCache.get(key);
+  return blockCache.get(key);
 }
 
-// SPEC 7.3.1: the k information bits -> the n transmitted bits, parity through the dual diagonal in linear time
-function ldpcEncode(info, { nb, Z, k }) {
-  const kb = nb - 3;
-  const sh = ldpcShifts(nb, Z);
+// SPEC 7.3.1: the k information bits -> the n transmitted bits, parity along the dual diagonal in linear time
+function ldpcEncode(info, { nb, mb, Z, k }) {
+  const [kb, x] = [nb - mb, mb >> 1];
+  const cols = ldpcBlocks(nb, mb, Z);
   const u = new Uint8Array(kb * Z); // shortened bits stay 0
   u.set(info);
-  const L = [new Uint8Array(Z), new Uint8Array(Z), new Uint8Array(Z)];
+  const L = Array.from({ length: mb }, () => new Uint8Array(Z));
   for (let c = 0; c < kb; c++)
-    for (let r = 0; r < 3; r++) {
-      const [t, base, Lr] = [sh[3 * c + r], c * Z, L[r]];
+    for (const [r, t] of cols[c]) {
+      const [Lr, base] = [L[r], c * Z];
       for (let j = 0; j < Z; j++) Lr[j] ^= u[base + ((j + t) % Z)];
     }
-  const out = new Uint8Array(k + 3 * Z);
+  const out = new Uint8Array(k + mb * Z);
   out.set(info);
-  for (let j = 0; j < Z; j++) out[k + j] = L[0][j] ^ L[1][j] ^ L[2][j];
-  for (let j = 0; j < Z; j++) {
-    const next = out[k + ((j + 1) % Z)];
-    out[k + Z + j] = L[0][j] ^ next;
-    out[k + 2 * Z + j] = L[2][j] ^ next;
+  const P = (i) => out.subarray(k + i * Z, k + (i + 1) * Z);
+  const p0 = P(0);
+  for (let j = 0; j < Z; j++) for (let r = 0; r < mb; r++) p0[j] ^= L[r][j];
+  const p1 = P(1);
+  for (let j = 0; j < Z; j++) p1[j] = L[0][j] ^ p0[(j + 1) % Z];
+  for (let r = 1; r <= mb - 2; r++) {
+    const [pr, pn] = [P(r), P(r + 1)];
+    for (let j = 0; j < Z; j++) pn[j] = pr[j] ^ L[r][j] ^ (r === x ? p0[j] : 0);
   }
   return out;
 }
 
-// Check rows of the lifted matrix: per block row, the bit index of every edge, deg edges per check
+// Check rows of the lifted matrix: per block row, the frame bit index of every edge, deg edges per check
 const graphCache = new Map();
-function ldpcGraph(nb, Z) {
-  const key = nb * 65536 + Z;
+function ldpcGraph(nb, mb, Z) {
+  const key = `${nb} ${mb} ${Z}`;
   if (!graphCache.has(key)) {
-    const kb = nb - 3;
-    const sh = ldpcShifts(nb, Z);
-    graphCache.set(key, [0, 1, 2].map((r) => {
-      const cols = Array.from({ length: kb }, (_, c) => [c, sh[3 * c + r]]);
-      cols.push([kb, r === 1 ? 0 : 1]);
-      if (r < 2) cols.push([kb + 1, 0]);
-      if (r > 0) cols.push([kb + 2, 0]);
-      const deg = cols.length;
+    const rows = Array.from({ length: mb }, () => []);
+    ldpcBlocks(nb, mb, Z).forEach((blocks, c) => blocks.forEach(([r, t]) => rows[r].push([c, t])));
+    graphCache.set(key, rows.map((list) => {
+      const deg = list.length;
       const idx = new Int32Array(Z * deg);
-      for (let j = 0; j < Z; j++) cols.forEach(([c, t], e) => (idx[j * deg + e] = c * Z + ((j + t) % Z)));
+      for (let j = 0; j < Z; j++) list.forEach(([c, t], e) => (idx[j * deg + e] = c * Z + ((j + t) % Z)));
       return { deg, idx };
     }));
   }
   return graphCache.get(key);
 }
 
-// Layered normalized min sum (SPEC 7.3.1, informative). llr per transmitted bit, positive for 0, 0 for an erasure.
-// Returns the k information bits, or null when the codeword does not decode.
-export function ldpcDecode(llr, { nb, Z, k }, iterations = 50) {
-  const kb = nb - 3;
-  const graph = ldpcGraph(nb, Z);
+// Layered normalized min sum (SPEC 7.3.1, informative), block rows in order. llr per transmitted bit,
+// positive for 0, 0 for an erasure. Returns the k information bits, or null when the codeword does not decode.
+export function ldpcDecode(llr, { nb, mb, Z, k }, iterations = 50) {
+  const kb = nb - mb;
+  const graph = ldpcGraph(nb, mb, Z);
   const L = new Float64Array(nb * Z);
   L.set(llr.subarray(0, k));
   L.fill(1e9, k, kb * Z); // shortened bits are known zeros
@@ -543,7 +552,7 @@ export async function selfTest() {
   check(crc32(new TextEncoder().encode("123456789")) === 0xcbf43926, "crc32 check value");
   // numbers from tools/capacity.py
   check(layout(25, 25).M === 264 && layout(29, 29, [], 2).M === 408, "minimum symbols");
-  for (const [W, H, pal, level, want] of [[25, 25, 0, 2, 17], [29, 29, 2, 2, 107], [177, 177, 1, 3, 2812], [800, 600, 0, 2, 43796], [8000, 6000, 2, 3, 8774328]])
+  for (const [W, H, pal, level, want] of [[25, 25, 0, 2, 17], [29, 29, 2, 2, 107], [177, 177, 1, 3, 2808], [800, 600, 0, 2, 43796], [8000, 6000, 2, 3, 8761468]])
     check(payloadCapacity(dataCapacity(layout(W, H, [], pal).M, pal, level)) === want, `capacity ${W}x${H}`);
   const text = new TextEncoder().encode("https://example.com/ ".repeat(40));
   let n = 0;
@@ -564,8 +573,8 @@ export async function selfTest() {
     check(hex(out.decoded) === hex(url) && hex(out.holes.flat()) === hex(holes.flat()), `round trip ${W}x${length}`);
     n++;
   }
-  for (const [level, nb] of [[0, 48], [1, 24], [2, 12], [3, 6]])
-    for (let Z = Math.ceil(4096 / nb); Z <= Math.ceil(8192 / nb); Z++) ldpcShifts(nb, Z); // throws when a column needs more than 65536 draws
+  for (const [nb, mb] of [[48, 3], [48, 6], [24, 6], [24, 12]])
+    for (let Z = Math.ceil(4096 / nb); Z <= Math.ceil(8192 / nb); Z++) ldpcBlocks(nb, mb, Z); // throws when a column needs more than 65536 draws
   // LDPC repairs damage: every 100th data module of a P2 E25 symbol inverted (1% module errors)
   const stream = contentStream({ codec: 0, kind: 1, encoded: text, decoded: text });
   const sym = encode({ stream, W: 160, H: 120, pal: 0, level: 2 });

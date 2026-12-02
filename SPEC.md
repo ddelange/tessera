@@ -1,4 +1,4 @@
-# Tessera symbology, draft v0.3
+# Tessera symbology, draft v0.4
 
 Status: brainstorm draft, not frozen. License: BSD 3-Clause (`LICENSE`).
 The data is protected by LDPC, the header and symbols under 4096 data bits by Reed-Solomon (section 7.3, Appendix A).
@@ -281,17 +281,19 @@ T   = 3 * M      for P8
 LDPC symbols (`T >= 4096`), with the level code `0..3` for E6 to E50:
 
 ```
-nb  = 48, 24, 12, 6 by level                     base matrix columns, code rate (nb - 3) / nb
+nb  = 48, 48, 24, 24 by level                    base matrix columns
+mb  = 3, 6, 6, 12 by level                       base matrix rows, code rate (nb - mb) / nb
 B   = ceil(T / 8192)                             number of codewords
 n_i = T/B + (1 if i < T mod B else 0)            transmitted bits of codeword i, i = 0..B-1
 Z_i = ceil(n_i / nb)                             lifting size
 s_i = nb * Z_i - n_i                             shortened information bits
-k_i = (nb - 3) * Z_i - s_i                       transmitted information bits
+k_i = (nb - mb) * Z_i - s_i                      transmitted information bits
 K   = (sum of k_i) / 8                           data capacity in bytes
 ```
 
+`4096 <= n_i <= 8192`, and `Z_i` ranges from `ceil(4096/nb)` to `ceil(8192/nb)`.
+
 The content stream, padded to `K` bytes and then with `sum(k_i) - 8K` zero bits, is split in order, MSB first: codeword 0 takes the first `k_0` bits, codeword 1 the next `k_1`, and so on.
-So `4096 <= n_i <= 8192`, and `Z_i` ranges from `ceil(4096/nb)` to `ceil(8192/nb)`.
 
 Reed-Solomon symbols (`T < 4096`):
 
@@ -314,36 +316,42 @@ With soft values, LDPC tolerates several times the module error rate of Reed-Sol
 
 #### 7.3.1 LDPC
 
-The frame of codeword `i` is `nb * Z` bits, with `Z = Z_i`: the `(nb - 3) * Z` information bits `u`, then the parity blocks `P0`, `P1` and `P2` of `Z` bits each.
-Its parity check matrix has 3 block rows and `nb` block columns of `Z × Z` blocks, and indexes frame bits.
-Block columns `0` to `nb - 4` are information columns; columns `nb - 3`, `nb - 2` and `nb - 1` are the parity columns `P0`, `P1` and `P2`.
+The frame of codeword `i` is `nb * Z` bits, with `Z = Z_i`: the `(nb - mb) * Z` information bits `u`, then the parity blocks `P0` to `P(mb-1)` of `Z` bits each.
+Its parity check matrix has `mb` block rows and `nb` block columns of `Z × Z` blocks, and indexes frame bits.
+Block columns `0` to `nb - mb - 1` are information columns; column `nb - mb + i` is the parity column `Pi`, for `i = 0..mb-1`.
 A nonempty block is a circulant with shift `t`: check `r*Z + j` covers frame bit `c*Z + ((j + t) mod Z)`, for `j = 0..Z-1`.
-`shift(r, c)` below is the table entry of block row `r` and column `c`.
+`shift(r, c)` below is the shift of the block in row `r` and column `c`; every other block is empty.
 
-| block column | row 0 | row 1 | row 2 |
-|---|---|---|---|
-| information column `c` | `a_c` | `b_c` | `d_c` |
-| `P0` | 1 | 0 | 1 |
-| `P1` | 0 | 0 | empty |
-| `P2` | empty | 0 | 0 |
+With `x = mb / 2`, the parity columns form a dual diagonal, as in IEEE 802.11n:
 
-The shifts `a_c`, `b_c`, `d_c` come from xorshift32 (the steps of section 7.5) seeded with `(0x2545F491 + 65536*nb + Z) mod 2^32`, or 1 if that is 0; each step outputs the full 32 bit state.
-Three sets of used differences start as `D01 = {0, 1}`, `D12 = {0, Z-1}` and `D02 = {0}`, which covers the parity columns.
-For `c = 0..nb-4`, draw `a`, `b`, `d` (three steps, each `mod Z`, in that order) until `(a - b) mod Z` is not in `D01`, `(b - d) mod Z` not in `D12` and `(a - d) mod Z` not in `D02`; then take them as `a_c`, `b_c`, `d_c` and add the three differences to their sets.
+| block column | nonempty blocks |
+|---|---|
+| `P0` | shift 1 in rows `0` and `mb - 1`, shift 0 in row `x` |
+| `Pi`, `i = 1..mb-1` | shift 0 in rows `i - 1` and `i` |
+
+Information column `c` has a block in each distinct row among `c`, `c + 1`, `c + 2` and `c + 4`, all mod `mb`: every row when `mb = 3`, 4 rows otherwise.
+
+The shifts of the information columns come from xorshift32 (the steps of section 7.5) seeded with `(0x2545F491 + 65536*nb + Z) mod 2^32`, or 1 if that is 0; each step outputs the full 32 bit state.
+For each pair of rows `q < r`, a set `D(q, r)` of used differences starts as `{0}`: a path through the dual diagonal joins any two rows at a total shift of 0.
+`P0` adds 1 to `D(0, x)` and `Z - 1` to `D(x, mb - 1)`.
+For `c = 0..nb-mb-1`, make attempts: an attempt draws one shift per row of column `c`, in increasing row order (one step each, `mod Z`).
+Repeat until, for every two of its rows `q < r`, `(shift(q, c) - shift(r, c)) mod Z` is not in `D(q, r)`; then keep these shifts and add their differences to the sets.
 This makes the matrix free of 4-cycles.
-At the lifting sizes of section 7.2 no column needs more than 65536 draws; the reference self tests check every size.
+At the lifting sizes of section 7.2 no column needs more than 37 attempts; the reference self tests check every size.
 
-The `(nb - 3) * Z` information bits `u` are the `k_i` transmitted information bits followed by the `s_i` shortened bits, which are 0 and never transmitted.
-With `u_c[j]` bit `j` of block `c` and all indices mod `Z`, the parity follows in linear time:
+The `(nb - mb) * Z` information bits `u` are the `k_i` transmitted information bits followed by the `s_i` shortened bits, which are 0 and never transmitted.
+With `u_c[j]` bit `j` of block `c`, `Pi[j]` bit `j` of parity block `Pi`, and all indices mod `Z`, the parity follows in linear time:
 
 ```
-L_r[j] = XOR over information columns c of u_c[j + shift(r, c)]     for r = 0, 1, 2
-P0[j]  = L_0[j] XOR L_1[j] XOR L_2[j]
-P1[j]  = L_0[j] XOR P0[j + 1]
-P2[j]  = L_2[j] XOR P0[j + 1]
+L_r[j]    = XOR over information columns c with a block in row r of u_c[j + shift(r, c)]     for r = 0..mb-1
+P0[j]     = L_0[j] XOR L_1[j] XOR ... XOR L_(mb-1)[j]
+P1[j]     = L_0[j] XOR P0[j + 1]
+P(r+1)[j] = Pr[j] XOR L_r[j]                     for r = 1..mb-2, r != x
+P(x+1)[j] = Px[j] XOR L_x[j] XOR P0[j]
 ```
 
-The transmitted codeword is the `k_i` information bits followed by `P0`, `P1` and `P2`, `n_i` bits in all.
+The XOR of all block rows leaves only `P0[j]` from row `x`, since every other parity block appears twice with equal shifts; each further line solves one block row.
+The transmitted codeword is the `k_i` information bits followed by `P0` to `P(mb-1)`, `n_i` bits in all.
 Decoders are not specified. The references use layered normalized min sum (factor 0.8, up to 50 iterations) on per bit confidences, with confidence 0 for erasures and certainty for the shortened bits.
 
 #### 7.3.2 Reed-Solomon
@@ -454,13 +462,13 @@ Payload bytes with codec none, by symbol size, from `tools/capacity.py --table`.
 |---|---|---|---|---|---|---|---|---|
 | 25 × 25 | 42.2% | 23 | 17 | 9 | - | - | - | - |
 | 29 × 29 | 57.1% | 49 | 38 | 23 | 50 | 134 | 107 | 69 |
-| 64 × 64 | 88.1% | 412 | 328 | 216 | 488 | 1234 | 985 | 654 |
-| 177 × 177 | 96.3% | 3525 | 2818 | 1876 | 4223 | 10570 | 8455 | 5634 |
-| 256 × 192 | 96.3% | 5534 | 4425 | 2946 | 6631 | 16591 | 13272 | 8844 |
-| 800 × 600 | 97.4% | 54758 | 43796 | 29193 | 65680 | 164267 | 131372 | 87577 |
-| 1600 × 1200 | 97.5% | 219215 | 175419 | 116938 | 263119 | 657705 | 526250 | 350806 |
-| 3200 × 2400 | 97.5% | 877294 | 701957 | 467946 | 1052541 | 2632004 | 2105348 | 1403828 |
-| 8000 × 6000 | 97.5% | 5485917 | 4388445 | 2924436 | 6582917 | 16457879 | 13165847 | 8774328 |
+| 64 × 64 | 88.1% | 412 | 328 | 216 | 487 | 1234 | 984 | 651 |
+| 177 × 177 | 96.3% | 3525 | 2817 | 1872 | 4221 | 10570 | 8451 | 5625 |
+| 256 × 192 | 96.3% | 5534 | 4425 | 2944 | 6628 | 16591 | 13266 | 8824 |
+| 800 × 600 | 97.4% | 54758 | 43796 | 29180 | 65680 | 164267 | 131372 | 87512 |
+| 1600 × 1200 | 97.5% | 219215 | 175333 | 116766 | 263119 | 657705 | 526250 | 350806 |
+| 3200 × 2400 | 97.5% | 877294 | 701957 | 467946 | 1052027 | 2632004 | 2104320 | 1400742 |
+| 8000 × 6000 | 97.5% | 5485917 | 4386301 | 2920147 | 6579702 | 16457879 | 13159417 | 8761468 |
 
 QR version 40 (177 × 177) holds 2953 bytes at L and 2331 at M.
 The gains come from color, compression, size and LDPC, which needs about a quarter of the parity for the same robustness (Appendix A), not from the layout.
@@ -471,7 +479,7 @@ What one capture can hold, with a 4:3 symbol at 90% of the frame height, 3 pixel
 |---|---|---|---|---|
 | 1080p video frame | 432 × 324 | 12.7 KB | 288 × 216 | 16.9 KB |
 | 4K video frame | 864 × 648 | 51.1 KB | 576 × 432 | 68.0 KB |
-| 12 MP still | 1200 × 900 | 99 KB | 800 × 600 | 131 KB |
+| 12 MP still | 1200 × 900 | 98.6 KB | 800 × 600 | 131 KB |
 
 These are best cases on a tripod, at E25. LDPC symbols on a clean capture can run at E6 for about 25% more.
 Handheld captures need 4 to 5 pixels per module for P2 and 6 to 8 for P8.
@@ -485,7 +493,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 
 ## 13. Open questions and decision gates
 
-1. **LDPC error floor, then real photos.** With 3 block rows, the dual diagonal parity columns close a 6-cycle through `P0`, `P1` and `P2`, and the parity bits `P0[j+1]`, `P1[j]`, `P2[j]` form a trapping set with a single unsatisfied check. It costs the code about 30% of its tolerance at E25 and 55% at E50 on large symbols (`tools/ecc_sim.py`). Fix before freezing: more block rows at E25 and E50, as IEEE 802.11n uses 6 and 12, so the parity cycle grows long; validate every level with `tools/ecc_sim.py`. Then the capture bench must confirm that real errors are mostly soft and flaggable rather than confident bursts such as grid slips or JPEG blocks.
+1. **LDPC on real photos.** Section 7.3.1 specifies the code. Open: the capture bench must confirm that real errors are mostly soft and flaggable rather than confident bursts such as grid slips or JPEG blocks. At E50 a shallow floor remains near a codeword failure rate of 1e-5, from runs of wrong dual diagonal bits; symbols with thousands of E50 codewords reach it, as they would with a random regular code.
 2. **Name.** `Data Matrix`, `Grid Matrix` and `Ultracode` are existing symbologies. `QR Code` is a DENSO WAVE trademark, so names with QR (QR2, QRZ, dataQR, byteQR) invite trouble; QRZ is also a well known ham radio site. `ByteMatrix` is a ZXing class. `Tessera` collides with Tessera Technologies (now Adeia), Google's transparency log library and Tessera Labs, but stays for now. Screened alternatives, free on npm and PyPI: intarsia (no collision found), chromatrix (two games), cosmati.
 3. **Interleaver.** Block cyclic beats a golden ratio stride and a random permutation under 2D burst damage, but it degrades when the bytes per cell row share a large factor with `B`. A 2D lattice assignment over cells is slightly better on column bands, but its blocks come out unequal and above 255 bytes, so it would need a balancing step. Decide with `tools/burst_sim.py` on the final layout.
 4. **Finder ratio.** The finders match QR Code, so phone QR scanners will lock on and silently fail. That is harmless alone, but it may disturb a bootstrap QR code placed in a hole (README). Test, and change the ratio if needed.
@@ -507,7 +515,8 @@ Beyond one capture, the size limit becomes the number of captures (open question
 - **Why a scrambler and no masks:** one deterministic step instead of mask evaluation in every writer; compressed payloads are already random.
 - **Why block cyclic interleaving and 4×2 cells:** compact bytes limit how many bytes a blob of damage touches, and block cyclic spreads them evenly over the blocks.
 - **Why orthogonal header bands with timing:** a single straight defect must not kill both copies, and the header is read before the geometry is known.
-- **Why LDPC for the data and Reed-Solomon for the header:** `tools/ecc_sim.py` models a camera channel on the real layout: Gaussian noise on the sampled levels plus glare blobs. At equal parity, the code of section 7.3.1 with soft min sum decodes at 7 to 10 times the module error rate that Reed-Solomon with erasures survives at E6 and E12, 4 to 5 times at E25 and 2 to 3 times at E50, on 128×128 and 1000×800 symbols; at equal robustness it needs a quarter to a third of the parity. A random regular LDPC code of the same rates reaches 5 to 6 times at E25 and E50: the gap is the error floor of open question 1. Reed-Solomon only wins where blobs read as confident wrong bits, which is why readers flag them as erasures. The header stays Reed-Solomon: it is tiny, read before any calibration, and its exact bound `2e + s <= p` keeps it simple. Symbols under 4096 data bits keep Reed-Solomon too: a rate 15/16 code free of 4-cycles needs codewords of about 2400 bits or more, and such small payloads are QR Code territory anyway.
+- **Why LDPC for the data and Reed-Solomon for the header:** `tools/ecc_sim.py` models a camera channel on the real layout: Gaussian noise on the sampled levels plus glare blobs. At equal parity, the code of section 7.3.1 with soft min sum decodes at 5 to 10 times the module error rate that Reed-Solomon with erasures survives, at every level, on 128×128 and 1000×800 symbols, and at equal robustness it needs about a quarter of the parity. It matches a random regular LDPC code of the same rates within simulation noise. Reed-Solomon only wins where blobs read as confident wrong bits, which is why readers flag them as erasures. The header stays Reed-Solomon: it is tiny, read before any calibration, and its exact bound `2e + s <= p` keeps it simple. Symbols under 4096 data bits keep Reed-Solomon too: a rate 15/16 code free of 4-cycles needs codewords of about 2400 bits or more, and such small payloads are QR Code territory anyway.
+- **Why more block rows at higher parity:** with 3 block rows the dual diagonal closes a 6-cycle through `P0`, `P1` and `P2`, and those parity bits form a trapping set with a single unsatisfied check, an error floor that cost E25 and E50 a third to a half of their tolerance. 6 and 12 block rows, with weight 4 information columns, make that cycle long; E6 keeps 3 rows, where the floor did not show.
 - **Why generated LDPC shifts:** a seeded generator with a 4-cycle check defines every lifting size in a few lines, where tables would need one entry per size, and the dual diagonal parity columns give a linear time encoder, as in IEEE 802.11n.
 - **Why 7×7 finders:** finding the symbol comes first, at the resolution limit of about 3 pixels per module, where a 7 module finder spans about 21 pixels. The 3 module center keeps the 1:1:3:1:1 runs rare in scrambled data and distinct from the 5×5 alignment patterns. Their fixed cost only matters on the smallest symbols.
 - **Why the header is black and white in every palette:** it is read before the palette is known and before any color calibration, it is the single point of failure, and photo formats store color at half resolution. A color header would save area only on the smallest color symbols.

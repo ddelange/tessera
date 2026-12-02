@@ -5,7 +5,7 @@
 # ///
 """Reed-Solomon (SPEC 7.2 to 7.6) against a QC LDPC code with soft min-sum decoding, on P2 symbols (SPEC open question 1).
 
-Usage: ecc_sim.py [--trials N] [--workers N] [W H]...      default sizes 1000 800 and 128 128, about 5 min on 16 cores
+Usage: ecc_sim.py [--trials N] [--workers N] [W H]...   default sizes 1000 800 and 128 128, about 5 min on 16 cores
 
 Channel: each data module reads its level (+1 or -1) plus Gaussian noise sigma.
 The sign is the bit, |y| the confidence; results are given as the raw module error rate Q(1/sigma).
@@ -151,10 +151,11 @@ def rs_threshold(n, s, e, level, erasures):
 
 @lru_cache(None)
 def ldpc(W, H, level):
-    """SPEC 7.2 codewords of the symbol as (n, Z, s, k), and the SPEC 7.3.1 check layers of each lifting size Z."""
+    """SPEC 7.2 codewords of the symbol as (n, Z, s, k), and the check layers of each lifting size Z."""
     _, T = geometry(W, H)
-    nb, cws = capacity.NB[level], capacity.ldpc_codewords(T, level)
-    return nb, cws, {Z: tessera.ldpc_layers(nb, Z) for _, Z, _, _ in cws}
+    nb, mb = capacity.NB[level], capacity.MB[level]
+    cws = capacity.ldpc_codewords(T, level)
+    return nb, cws, {Z: tessera.ldpc_layers(nb, mb, Z) for _, Z, _, _ in cws}
 
 
 def decode(y, layers, alpha, iters=ITERS):
@@ -339,8 +340,9 @@ def selftest():
     # LDPC at E50: the reference encoder's frames meet every check of the layers used here
     rng = np.random.default_rng(0)
     nb, cws, layers = ldpc(128, 128, "E50")
+    mb = capacity.MB["E50"]
     n, Z, s, k = cws[0]
-    x = tessera.ldpc_codewords(rng.integers(0, 2, (4, k), np.uint8), n, nb)
+    x = tessera.ldpc_codewords(rng.integers(0, 2, (4, k), np.uint8), n, nb, mb)
     f = np.zeros((nb * Z, 4), np.uint8)
     f[:k], f[k + s:] = x[:, :k].T, x[:, k:].T
     assert not any(np.logical_xor.reduce(f[idx], 0).any() for idx in layers[Z])
@@ -355,8 +357,14 @@ def selftest():
     # the decoder here only adds a per codeword early stop: same decisions as the reference decoder in the waterfall
     y = 1 + 0.86 * rng.standard_normal((nb * Z, 8)).astype(np.float32)
     y[k:k + s] = tessera.SURE
-    assert (decode(y, layers[Z], ALPHA) == ~tessera.ldpc_decode(y, nb, Z)[0].any(0)).all()
-
+    assert (decode(y, layers[Z], ALPHA) == ~tessera.ldpc_decode(y, nb, mb, Z)[0].any(0)).all()
+    # every level: the reference encoder's frames meet every check
+    for level in LEVELS:
+        nb, mb = capacity.NB[level], capacity.MB[level]
+        Z = -(-7749 // nb)
+        u = rng.integers(0, 2, ((nb - mb) * Z, 2), np.uint8)
+        f = np.concatenate([u, tessera.ldpc_parity(u, nb, mb, Z)])
+        assert not any(np.logical_xor.reduce(f[idx], 0).any() for idx in tessera.ldpc_layers(nb, mb, Z))
 
 if __name__ == "__main__":
     selftest()
