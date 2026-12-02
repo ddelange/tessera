@@ -256,11 +256,21 @@ let current = null;
 let pxAuto = true; // until the user types a pixels per module value
 let webpOk = false; // the browser encodes lossless WebP, see webpLossless()
 
+const isUtf8 = (bytes) => {
+  try {
+    return !bytes.includes(0) && (new TextDecoder("utf-8", { fatal: true }).decode(bytes), true);
+  } catch {
+    return false;
+  }
+};
+
 // SPEC 7.1: text, or a file as typed (with its media type) or binary; named only when the file name field is filled
 function payload() {
   const name = $("fname").value.trim();
   const named = name ? `${name}, ` : "";
   if (!file) return { kind: 1, name, decoded: T.payload({ kind: 1, name, body: new TextEncoder().encode($("text").value) }), label: `${named}UTF-8 text` };
+  // a file the browser has no type for, such as source code, is text when it is UTF-8 without NUL bytes
+  if ((!file.type || file.type === "application/octet-stream") && isUtf8(file.bytes)) return { kind: 1, name, decoded: T.payload({ kind: 1, name, body: file.bytes }), label: `${named}UTF-8 text` };
   const typed = file.type.length < 256 && /^[\x21-\x7e]+$/.test(file.type);
   const kind = typed ? 2 : 0;
   return { kind, name, decoded: T.payload({ kind, name, type: file.type, body: file.bytes }), label: `${named}${typed ? `typed, ${file.type}` : "binary"}` };
@@ -847,7 +857,7 @@ function showRead(out, ms) {
   const { kind, body: bytes } = out;
   const type = out.type ?? (kind === 1 ? "text/plain;charset=utf-8" : "application/octet-stream");
   let text = null;
-  if (kind === 1 || /^text\/|^application\/(json|xml)\b|\+(json|xml)\b/.test(type)) {
+  if (kind === 1 || /^text\/|^application\/(json|xml)\b|\+(json|xml)\b/.test(type) || (type === "application/octet-stream" && isUtf8(bytes))) {
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {} // typed as text, but not UTF-8: no preview
