@@ -34,10 +34,10 @@
   #count, #busy { margin-left: auto; color: var(--faint); font-size: .75rem; font-weight: 400; }
   textarea { width: 100%; height: 10rem; margin: 0; padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--field); color: var(--text); font: .875rem/1.5 ui-monospace, Menlo, monospace; resize: vertical; }
   textarea:focus, input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-  .drop { width: 100%; padding: .75rem; text-align: center; border: 2px dashed var(--border); border-radius: .75rem; color: var(--muted); font-size: .75rem; transition: .15s; }
+  .drop { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .75rem; width: 100%; padding: .5rem; text-align: center; border: 2px dashed var(--border); border-radius: .75rem; color: var(--muted); font-size: .75rem; transition: .15s; }
   .drop:hover, .drop.over { border-color: var(--accent); }
   .drop.over { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-  .drop p { margin: .25rem 0 .5rem; }
+  .drop p { margin: 0; }
   .drop .row { display: flex; justify-content: center; gap: .5rem; flex-wrap: wrap; }
   .drop label { display: inline-flex; align-items: center; gap: .25rem; padding: .375rem .75rem; }
   svg { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -54,7 +54,7 @@
   .chips button { padding: .25rem .625rem; }
   .chips button:first-child { grid-row: span 2; }
   #holeopts { grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); }
-  #holeopts .drop { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: .75rem; }
+  #holeopts .drop { grid-column: 1 / -1; }
   #holeopts .drop label { flex-direction: row; font-size: .75rem; font-weight: 400; }
   .preview { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 18rem; padding: 1rem; overflow: auto; border: 1px solid var(--border); border-radius: .75rem; background: var(--field); }
   .preview img { max-width: 100%; height: auto; image-rendering: pixelated; }
@@ -63,7 +63,7 @@
   td { padding: .375rem .5rem; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
   td:first-child { width: 9rem; color: var(--muted); }
   details summary { cursor: pointer; color: var(--muted); font-size: .875rem; }
-  .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+  .buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .5rem; }
   .drop label, button { border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: .5rem; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); cursor: pointer; transition: .15s; }
   .drop label:hover, button:enabled:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
   button { display: flex; align-items: center; justify-content: center; gap: .375rem; padding: .625rem .75rem; font-family: inherit; font-size: .8125rem; line-height: 1.25; }
@@ -135,6 +135,7 @@
     <details><summary>Details</summary><table id="more"></table></details>
     <div class="buttons">
       <button id="download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download .png</button>
+      <button id="webpdl" hidden><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download .webp</button>
       <button id="copy"><svg viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy image</button>
     </div>
   </section>
@@ -153,6 +154,7 @@ let file = null;
 let logo = null;
 let current = null;
 let pxAuto = true; // until the user types a pixels per module value
+let webpOk = false; // the browser encodes lossless WebP, see webpLossless()
 
 function payload() {
   if (!file) return { kind: 1, decoded: new TextEncoder().encode($("text").value), label: "UTF-8 text" };
@@ -252,7 +254,7 @@ function trimmed(bitmap) {
   return x1 < 0 ? bitmap : createImageBitmap(bitmap, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
 }
 
-// Renders to a PNG shown in an <img>, so the browser's own save, copy and drag work on it.
+// Renders to a PNG or lossless WebP shown in an <img>, so the browser's own save, copy and drag work on it.
 async function render(sym) {
   const { W, H, grid, kind, pal } = sym;
   const quiet = Math.max(1, Number($("quiet").value) || 1);
@@ -284,12 +286,14 @@ async function render(sym) {
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(logo, bx + (bw - logo.width * scale) / 2, by + (bh - logo.height * scale) / 2, logo.width * scale, logo.height * scale);
     }
-  const blob = await canvas.convertToBlob({ type: "image/png" });
+  // ponytail: encodes both formats on every change, encode only the chosen one if big symbols get slow
+  const png = await canvas.convertToBlob({ type: "image/png" });
+  const lossless = webpOk ? await canvas.convertToBlob({ type: "image/webp", quality: 1 }) : null; // quality 1 is lossless
   const preview = $("preview");
   URL.revokeObjectURL(preview.src);
-  preview.src = URL.createObjectURL(blob);
-  preview.style.width = `${Math.max(canvas.width, Math.min(560, 16 * canvas.width))}px`; // display only, the PNG keeps px
-  return { px, width: canvas.width, height: canvas.height, blob };
+  preview.src = URL.createObjectURL(png);
+  preview.style.width = `${Math.max(canvas.width, Math.min(560, 16 * canvas.width))}px`; // display only, the image keeps px
+  return { px, width: canvas.width, height: canvas.height, png, webp: lossless?.type === "image/webp" ? lossless : null };
 }
 
 let toastTimer;
@@ -319,16 +323,16 @@ async function build() {
     let level = want;
     if ($("boost").checked) while (level < 3 && T.dataCapacity(f.M, pal, level + 1) >= stream.length) level++;
     const sym = { ...T.encode({ stream, W: f.W, H: f.H, pal, level, holes: f.holes }), holes: f.holes };
-    const { px, width, height, blob } = await render(sym);
+    const { px, width, height, png, webp } = await render(sym);
     const bad = await T.decodeGrid(sym.grid, sym.W, sym.H).then(
       (out) => (out.decoded.length === decoded.length && out.decoded.every((v, i) => v === decoded[i]) ? null : "it decodes to other bytes"),
       (e) => e.message,
     );
-    current = { ...sym, blob };
+    current = { ...sym, png, webp };
     fill($("stats"), [
       ["Symbol", `${fmt(sym.W)} × ${fmt(sym.H)} modules, error correction ${T.LEVELS[level]}${level > want ? `, raised from ${T.LEVELS[want]} as it fits` : ""}`],
       ["Data", `${fmt(decoded.length)} bytes, ${label}${codec ? `, ${fmt(encoded.length)} after ${T.CODECS[codec]}` : ""}, fills ${Math.round((100 * stream.length) / sym.K)}% of the symbol`],
-      ["Image", `${fmt(width)} × ${fmt(height)} px, ${px} px per module, ${fmt(blob.size)} bytes`],
+      ["Image", `${fmt(width)} × ${fmt(height)} px, ${px} px per module, PNG ${fmt(png.size)} bytes${webp ? `, WebP ${fmt(webp.size)} bytes` : ""}`],
     ]);
     fill($("more"), [
       ["Codecs", tried.map(([c, e]) => `${T.CODECS[c]} ${fmt(e.length)}`).join(" · ") + ` → ${T.CODECS[codec]}`],
@@ -344,7 +348,7 @@ async function build() {
     $("error").textContent = e.message;
     $("error").hidden = false;
   }
-  $("download").disabled = $("copy").disabled = !current;
+  $("download").disabled = $("webpdl").disabled = $("copy").disabled = !current;
   $("busy").textContent = "";
 }
 
@@ -397,10 +401,26 @@ drop.addEventListener("drop", (e) => {
   if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
 });
 
+// createImageBitmap rejects SVG, so an <img> draws it, 2048 px on its long side
+async function decodeLogo(f) {
+  if (f.type !== "image/svg+xml") return createImageBitmap(f);
+  const img = new Image();
+  img.src = URL.createObjectURL(f);
+  await img.decode().finally(() => URL.revokeObjectURL(img.src));
+  const r = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1; // a square box when the SVG has only a viewBox, trimmed() crops it
+  const c = new OffscreenCanvas(Math.round(2048 * Math.min(1, r)), Math.round(2048 * Math.min(1, 1 / r)));
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
 $("logo").addEventListener("change", async () => {
   const f = $("logo").files[0];
   if (!f) return;
-  logo = await trimmed(await createImageBitmap(f));
+  try {
+    logo = await trimmed(await decodeLogo(f));
+  } catch {
+    return toast(`This browser cannot read ${f.name}, try PNG, JPEG, WebP or SVG`, true);
+  }
   $("logoinfo").textContent = f.name;
   schedule();
 });
@@ -413,23 +433,47 @@ fetch("https://delange.dev/images/delange.png")
     schedule();
   }, () => ($("logoinfo").textContent = "Logo image"));
 
-$("download").addEventListener("click", () => {
-  if (!current) return;
+function download(blob, ext) {
+  if (!blob) return;
   const a = document.createElement("a");
-  a.href = $("preview").src;
-  a.download = `tessera-${current.W}x${current.H}-${["P2", "P3", "P8"][current.pal]}-${T.LEVELS[current.level]}.png`;
+  a.href = URL.createObjectURL(blob);
+  a.download = `tessera-${current.W}x${current.H}-${["P2", "P3", "P8"][current.pal]}-${T.LEVELS[current.level]}.${ext}`;
   a.click();
-});
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+$("download").addEventListener("click", () => download(current?.png, "png"));
+$("webpdl").addEventListener("click", () => download(current?.webp, "webp"));
 $("copy").addEventListener("click", async () => {
   if (!current) return;
   try {
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": current.blob })]);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": current.png })]);
     toast("Copied the image");
   } catch (e) {
     toast(`Copy failed: ${e.message}`, true);
   }
 });
-build();
+// Offers WebP only where the browser encodes it pixel exact: quality 1 is lossless in Chromium, other encoders may be lossy.
+// Lossy WebP is no option: it is 2 to 5 times larger on module grids and shifts P8 colors at 1 and 2 px per module.
+async function webpLossless() {
+  const src = new OffscreenCanvas(4, 4).getContext("2d");
+  for (let i = 0; i < 16; i++) {
+    src.fillStyle = P8[(i * 3) % 8];
+    src.fillRect(i % 4, i >> 2, 1, 1);
+  }
+  const blob = await src.canvas.convertToBlob({ type: "image/webp", quality: 1 });
+  if (blob.type !== "image/webp") return false;
+  const back = new OffscreenCanvas(4, 4).getContext("2d");
+  back.drawImage(await createImageBitmap(blob), 0, 0);
+  const [a, b] = [src, back].map((c) => c.getImageData(0, 0, 4, 4).data);
+  return a.every((v, i) => v === b[i]);
+}
+webpLossless()
+  .catch(() => false)
+  .then((ok) => {
+    $("webpdl").hidden = !ok;
+    webpOk = ok;
+    build();
+  });
 </script>
 </body>
 </html>
