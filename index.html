@@ -71,13 +71,12 @@
   .lbl { font-size: .875rem; font-weight: 500; color: var(--muted); }
   .hint { margin: 0; font-size: .75rem; color: var(--faint); }
   .hole { padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .75rem; }
-  .hole summary { display: flex; align-items: center; gap: .5rem; list-style: none; color: var(--text); }
-  .hole summary::-webkit-details-marker { display: none; }
-  .hole summary::before { content: "▸"; color: var(--faint); }
-  .hole[open] summary::before { content: "▾"; }
+  .hole summary { color: var(--text); }
   .hole summary .remove { margin-left: auto; }
-  .hole .fields { margin-top: .75rem; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); }
-  .hole .drop { grid-column: 1 / -1; }
+  .hole .body { display: flex; flex-direction: column; gap: .75rem; margin-top: .75rem; }
+  .nudge { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
+  .nudge .lbl:not(:first-child) { margin-left: .75rem; }
+  .nudge button { padding: .375rem .5rem; }
   .hole .drop label { flex-direction: row; font-size: .75rem; font-weight: 400; }
   .preview { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 18rem; padding: 1rem; overflow: auto; border: 1px solid var(--border); border-radius: .75rem; background: var(--field); }
   .preview img { max-width: 100%; height: auto; image-rendering: pixelated; }
@@ -85,7 +84,10 @@
   table { width: 100%; border-collapse: collapse; font-size: .875rem; }
   td { padding: .375rem .5rem; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
   td:first-child { width: 9rem; color: var(--muted); }
-  details summary { cursor: pointer; color: var(--muted); font-size: .875rem; }
+  summary { display: flex; align-items: center; gap: .375rem; cursor: pointer; list-style: none; color: var(--muted); font-size: .875rem; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "▶"; font-size: .625rem; color: var(--faint); transition: transform .15s; }
+  details[open] > summary::before { transform: rotate(90deg); }
   .buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .5rem; }
   .drop label, button { border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: .5rem; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); cursor: pointer; transition: .15s; }
   .drop label:hover, button:enabled:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
@@ -148,7 +150,7 @@
       </div>
       <div class="holes">
         <div><span class="lbl">Holes for logos</span><button type="button" id="addhole"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add hole</button></div>
-        <p class="hint">Up to 3, sized in % of the shorter side and trimmed to their image, at most a quarter of the symbol together.</p>
+        <p class="hint">Up to 3, each shaped to its image. Move them with the arrows and resize them with − and +.</p>
         <div id="holes"></div>
       </div>
     </div>
@@ -177,17 +179,14 @@
 <template id="holetpl">
   <details class="hole" open>
     <summary><span class="title"></span><button type="button" class="remove" aria-label="Remove this hole" title="Remove this hole"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></summary>
-    <div class="fields">
+    <div class="body">
       <div class="drop">
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
         <p class="info"></p>
         <button type="button" class="clear" aria-label="Remove the image" title="Remove the image" hidden><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         <div class="row"><label><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>Choose Image<input type="file" accept="image/*" hidden></label></div>
       </div>
-      <label>Width % <input type="number" class="w" min="1" max="100"></label>
-      <label>Height % <input type="number" class="h" min="1" max="100"></label>
-      <label>Center x % <input type="number" class="x" min="0" max="100"></label>
-      <label>Center y % <input type="number" class="y" min="0" max="100"></label>
+      <div class="nudge"><span class="lbl">Move</span><button type="button" data-act="left" aria-label="Move left" title="Move left"><svg viewBox="0 0 24 24"><path d="M19 12H5m7 7-7-7 7-7"/></svg></button><button type="button" data-act="up" aria-label="Move up" title="Move up"><svg viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></svg></button><button type="button" data-act="down" aria-label="Move down" title="Move down"><svg viewBox="0 0 24 24"><path d="M12 5v14m7-7-7 7-7-7"/></svg></button><button type="button" data-act="right" aria-label="Move right" title="Move right"><svg viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7"/></svg></button><span class="lbl">Size</span><button type="button" data-act="smaller" aria-label="Smaller" title="Smaller"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><button type="button" data-act="bigger" aria-label="Bigger" title="Bigger"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
     </div>
   </details>
 </template>
@@ -226,26 +225,60 @@ function parseAspect(s) {
   return r;
 }
 
-// Hole sizes are fractions of the shorter side, so equal values make a square; centers are fractions of W and H.
-function holeSpec(aspect) {
-  const [ax, ay] = [Math.min(1, 1 / aspect), Math.min(1, aspect)]; // the shorter side as a fraction of W and of H
-  const specs = holes.map((hole, i) => {
-    const [w, h, x, y] = [".w", ".h", ".x", ".y"].map((c) => Number(hole.el.querySelector(c).value) / 100);
-    if (!(w > 0 && h > 0)) throw new Error(`hole ${i + 1}: width and height must be above 0%`);
-    return { n: i + 1, logo: hole.logo, w, h, x, y };
+// A hole is its center (fractions of W and H) and its size s (a fraction of the shorter side), shaped to its image.
+const holeBox = (h, aspect) => {
+  const ar = h.logo ? h.logo.width / h.logo.height : 1;
+  const [w, hh] = ar >= 1 ? [h.s, h.s / ar] : [h.s * ar, h.s];
+  const [fw, fh] = [w * Math.min(1, 1 / aspect), hh * Math.min(1, aspect)]; // as fractions of W and H
+  return [h.x - fw / 2, h.y - fh / 2, h.x + fw / 2, h.y + fh / 2];
+};
+const crosses = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+const area = (list, aspect) => list.reduce((t, h) => {
+  const b = holeBox(h, aspect);
+  return t + (b[2] - b[0]) * (b[3] - b[1]);
+}, 0);
+// Holes stay inside the frame, apart and at most a quarter of the symbol together (SPEC 4.5); 24% leaves room for rounding to modules.
+function holesFit(list, aspect, [l, t, r, b]) {
+  const boxes = list.map((h) => holeBox(h, aspect));
+  return area(list, aspect) <= 0.24 && boxes.every((x, i) => x[0] >= l && x[1] >= t && x[2] <= 1 - r && x[3] <= 1 - b && list[i].s >= 0.04 && boxes.every((o, j) => j <= i || !crosses(x, o)));
+}
+
+// The finders, the header bands along the top and right edges and the corner pattern take 8 to 9 modules at the edges.
+// ponytail: the frame is sized for the smallest symbol the data needs, so a hole never forces a bigger one; exact for the layout only at that size
+function holeFrame(aspect, pal, level, length) {
+  const min = T.minSide(pal, holes.length);
+  const bits = [1, 1.5, 3][pal] * (1 - 2 ** level / 16);
+  const H = Math.max(min, min / aspect, Math.sqrt((length * 8) / bits / aspect));
+  const W = H * aspect;
+  return [8 / W, 9 / H, 9 / W, 9 / H].map((v) => Math.max(0.02, v));
+}
+
+// Always renders: holes that a new aspect ratio, image or hole pushed out of bounds shrink, slide inside and step apart, and keep that state.
+function holeSpec(aspect, frame) {
+  const [l, t, r, b] = frame;
+  const k = Math.min(1, Math.sqrt(0.235 / (area(holes, aspect) || 1))); // under the 24% of holesFit(), clear of float rounding
+  for (const h of holes) h.s *= k;
+  for (let round = 0; round < 60 && !holesFit(holes, aspect, frame); round++)
+    for (const h of holes) {
+      const x = holeBox(h, aspect);
+      const [hw, hh] = [(x[2] - x[0]) / 2, (x[3] - x[1]) / 2];
+      if (2 * hw > 1 - l - r || 2 * hh > 1 - t - b) h.s *= 0.95;
+      h.x = Math.min(Math.max(h.x, l + hw), 1 - r - hw);
+      h.y = Math.min(Math.max(h.y, t + hh), 1 - b - hh);
+      if (holes.some((o) => o !== h && crosses(holeBox(o, aspect), holeBox(h, aspect)))) h.s *= 0.95;
+    }
+  if (!holesFit(holes, aspect, frame)) throw new Error("the holes do not fit: move one apart or remove one");
+  return holes.map((h, i) => ({ n: i + 1, logo: h.logo, w: h.s, h: h.s, x: h.x, y: h.y }));
+}
+
+// The arrows move a hole by 2% and − and + scale it by 15%; a step that would break holesFit() is disabled.
+const STEPS = { left: [-0.02, 0, 1], right: [0.02, 0, 1], up: [0, -0.02, 1], down: [0, 0.02, 1], smaller: [0, 0, 1 / 1.15], bigger: [0, 0, 1.15] };
+const stepped = (h, act) => ({ ...h, x: h.x + STEPS[act][0], y: h.y + STEPS[act][1], s: h.s * STEPS[act][2] });
+function syncHoleRows(aspect, frame) {
+  holes.forEach((h, i) => {
+    h.el.querySelector(".title").textContent = `Hole ${i + 1} · ${h.name || "empty"} · ${Math.round(100 * h.s)}% at ${Math.round(100 * h.x)}, ${Math.round(100 * h.y)}`;
+    h.el.querySelectorAll("[data-act]").forEach((b) => (b.disabled = !holesFit(holes.map((o) => (o === h ? stepped(o, b.dataset.act) : o)), aspect, frame)));
   });
-  // Holes may cover a quarter of the symbol together (SPEC 4.5): bigger ones shrink to 24% in their shapes, leaving room for rounding to modules
-  const k = Math.min(1, Math.sqrt(0.24 / specs.reduce((a, s) => a + s.w * ax * s.h * ay, 0)));
-  for (const s of specs) {
-    [s.w, s.h] = [s.w * k, s.h * k];
-    const [fw, fh] = [s.w * ax, s.h * ay];
-    if (s.x - fw / 2 < 0.02 || s.x + fw / 2 > 0.98 || s.y - fh / 2 < 0.02 || s.y + fh / 2 > 0.98) throw new Error(`hole ${s.n} must stay inside the symbol, away from the edges`);
-    s.box = [s.x - fw / 2, s.y - fh / 2, s.x + fw / 2, s.y + fh / 2];
-  }
-  for (const a of specs)
-    for (const b of specs)
-      if (a.n < b.n && a.box[0] < b.box[2] && b.box[0] < a.box[2] && a.box[1] < b.box[3] && b.box[1] < a.box[3]) throw new Error(`holes ${a.n} and ${b.n} overlap`);
-  return specs;
 }
 
 function holesFor(W, H, specs) {
@@ -405,10 +438,6 @@ async function build() {
   $("inkhex").textContent = $("ink").value;
   $("mid").style.background = midTone($("ink").value);
   syncChips();
-  holes.forEach((hole, i) => {
-    const v = (c) => hole.el.querySelector(c).value;
-    hole.el.querySelector(".title").textContent = `Hole ${i + 1} · ${hole.name || "empty"} · ${v(".w")} × ${v(".h")}% at ${v(".x")}, ${v(".y")}`;
-  });
   $("addhole").disabled = holes.length >= 3;
   try {
     const pal = Number($("pal").value);
@@ -419,7 +448,10 @@ async function build() {
     const [codec, encoded] = tried.reduce((a, b) => (b[1].length < a[1].length ? b : a));
     const stream = T.contentStream({ codec, kind, encoded, decoded });
     const aspect = parseAspect(aspectText());
-    const f = fit(stream.length, pal, want, aspect, holeSpec(aspect));
+    const frame = holeFrame(aspect, pal, want, stream.length);
+    const specs = holeSpec(aspect, frame);
+    syncHoleRows(aspect, frame);
+    const f = fit(stream.length, pal, want, aspect, specs);
     let level = want;
     if ($("boost").checked) while (level < 3 && T.dataCapacity(f.M, pal, level + 1) >= stream.length) level++;
     const sym = { ...T.encode({ stream, W: f.W, H: f.H, pal, level, holes: f.holes }), holes: f.holes, logos: f.logos };
@@ -541,14 +573,16 @@ async function decodeLogo(f) {
   return c;
 }
 
-// New holes start at spots clear of the finders, the header bands along the top and right edges and the corner pattern
-const SPOTS = [[50, 50], [15, 50], [50, 88]];
-function addHole({ size = 15, name = "" } = {}) {
+// Default spots: the middle, then top left and bottom right, clear of the finders, the header bands along the top and right edges and the corner pattern
+const SPOTS = [[0.5, 0.5, 0.55], [0.18, 0.24, 0.15], [0.82, 0.76, 0.15]];
+function addHole({ name = "" } = {}) {
   const el = $("holetpl").content.firstElementChild.cloneNode(true);
-  const taken = ([x, y]) => holes.some((o) => Number(o.el.querySelector(".x").value) === x && Number(o.el.querySelector(".y").value) === y);
-  const [x, y] = SPOTS.find((spot) => !taken(spot)) ?? SPOTS[0];
-  Object.entries({ ".w": size, ".h": size, ".x": x, ".y": y }).forEach(([c, v]) => (el.querySelector(c).value = v));
-  const hole = { el, logo: null, name };
+  const [x, y, s] = SPOTS.find(([sx, sy]) => !holes.some((o) => Math.hypot(o.x - sx, o.y - sy) < 0.1)) ?? SPOTS[1];
+  const hole = { el, logo: null, name, x, y, s };
+  el.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
+    Object.assign(hole, stepped(hole, b.dataset.act));
+    schedule();
+  }));
   const showImage = () => {
     el.querySelector(".info").textContent = hole.name || "Drag & drop an image, or";
     el.querySelector(".clear").hidden = !hole.name;
@@ -587,7 +621,7 @@ function addHole({ size = 15, name = "" } = {}) {
 }
 $("addhole").addEventListener("click", () => addHole());
 
-const first = addHole({ size: 55, name: "delange.png" });
+const first = addHole({ name: "delange.png" });
 const isDefault = () => first.name === "delange.png" && !first.logo; // the user has not picked another image yet
 fetch("https://delange.dev/images/delange.png")
   .then((r) => r.blob())
