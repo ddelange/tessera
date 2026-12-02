@@ -31,6 +31,8 @@
   main { flex: 1; display: grid; gap: 1.5rem; width: 100%; max-width: 120rem; margin: 0 auto; padding: 0 1rem 1.5rem; }
   .card { min-width: 0; display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; background: var(--card); border-radius: 1rem; box-shadow: 0 10px 15px -3px rgb(0 0 0 / .1), 0 4px 6px -4px rgb(0 0 0 / .1); }
   .card > h2 { margin: 0; display: flex; align-items: center; gap: .5rem; font-size: 1.25rem; }
+  .history { display: flex; gap: .375rem; margin-left: auto; }
+  .history button { padding: .375rem .5rem; }
   #count, #busy { margin-left: auto; color: var(--faint); font-size: .75rem; font-weight: 400; }
   textarea { width: 100%; height: 10rem; margin: 0; padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--field); color: var(--text); font: .875rem/1.5 ui-monospace, Menlo, monospace; resize: vertical; }
   textarea:focus, input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
@@ -114,7 +116,7 @@
 </header>
 <main>
   <section class="card">
-    <h2>Payload<small id="count"></small></h2>
+    <h2>Payload<small id="count"></small><span class="history"><button id="undo" title="Undo (⌘Z, Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button id="redo" title="Redo (⇧⌘Z, Ctrl+Y)" aria-label="Redo" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button></span></h2>
     <textarea id="text" spellcheck="false" aria-label="Payload text">Tessera, an open 2D matrix code:
 • any bytes: text or files, brotli compressed
 • any size: the camera sensor is the only limit
@@ -144,6 +146,10 @@
           <label class="check" title="Raise the error correction while the symbol keeps its size"><input type="checkbox" id="boost" checked> higher if it fits</label>
         </div>
       </div>
+      <div class="fields">
+        <label>Pixels per module <input type="number" id="px" value="1" min="1" max="64"></label>
+        <label>Quiet zone, modules <input type="number" id="quiet" value="1" min="1" max="32"></label>
+      </div>
       <div class="aspect">
         <div><label for="aspect">Aspect ratio</label><button id="flip" title="Swap portrait and landscape" aria-label="Swap portrait and landscape"><svg viewBox="0 0 24 24"><path d="M8 3 4 7l4 4M4 7h16m-4 14 4-4-4-4m4 4H4"/></svg></button></div>
         <div id="chips"><input type="text" id="aspect" placeholder="custom: 1.85 or 5:4"></div>
@@ -161,12 +167,6 @@
     <p class="err" id="error" hidden></p>
     <table id="stats"></table>
     <details><summary>Details</summary><table id="more"></table></details>
-    <div class="controls">
-      <div class="fields">
-        <label>Pixels per module <input type="number" id="px" value="1" min="1" max="64"></label>
-        <label>Quiet zone, modules <input type="number" id="quiet" value="1" min="1" max="32"></label>
-      </div>
-    </div>
     <div class="buttons">
       <button id="download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download .png</button>
       <button id="webpdl" hidden><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Download .webp</button>
@@ -253,31 +253,36 @@ function holeFrame(aspect, pal, level, length) {
   return [8 / W, 9 / H, 9 / W, 9 / H].map((v) => Math.max(0.02, v));
 }
 
-// Always renders: holes that a new aspect ratio, image or hole pushed out of bounds shrink, slide inside and step apart, and keep that state.
+// Always renders: holes that a new aspect ratio, image or hole pushed out of bounds shrink, slide inside and step apart.
+// That happens to a copy, h.view, so the holes as the user set them come back with the aspect ratio; a step starts from the view.
 function holeSpec(aspect, frame) {
   const [l, t, r, b] = frame;
-  const k = Math.min(1, Math.sqrt(0.235 / (area(holes, aspect) || 1))); // under the 24% of holesFit(), clear of float rounding
-  for (const h of holes) h.s *= k;
-  for (let round = 0; round < 60 && !holesFit(holes, aspect, frame); round++)
-    for (const h of holes) {
+  const hs = holes.map((h) => ({ ...h }));
+  const a = area(hs, aspect);
+  if (a > 0.24) for (const h of hs) h.s *= Math.sqrt(0.235 / a); // under the 24% of holesFit(), clear of float rounding
+  for (let round = 0; round < 60 && !holesFit(hs, aspect, frame); round++)
+    for (const h of hs) {
       const x = holeBox(h, aspect);
       const [hw, hh] = [(x[2] - x[0]) / 2, (x[3] - x[1]) / 2];
       if (2 * hw > 1 - l - r || 2 * hh > 1 - t - b) h.s *= 0.95;
       h.x = Math.min(Math.max(h.x, l + hw), 1 - r - hw);
       h.y = Math.min(Math.max(h.y, t + hh), 1 - b - hh);
-      if (holes.some((o) => o !== h && crosses(holeBox(o, aspect), holeBox(h, aspect)))) h.s *= 0.95;
+      if (hs.some((o) => o !== h && crosses(holeBox(o, aspect), holeBox(h, aspect)))) h.s *= 0.95;
     }
-  if (!holesFit(holes, aspect, frame)) throw new Error("the holes do not fit: move one apart or remove one");
-  return holes.map((h, i) => ({ n: i + 1, logo: h.logo, w: h.s, h: h.s, x: h.x, y: h.y }));
+  holes.forEach((h, i) => (h.view = { x: hs[i].x, y: hs[i].y, s: hs[i].s }));
+  if (!holesFit(hs, aspect, frame)) throw new Error("the holes do not fit: move one apart or remove one");
+  return hs.map((h, i) => ({ n: i + 1, logo: h.logo, w: h.s, h: h.s, x: h.x, y: h.y }));
 }
+const seen = () => holes.map((h) => ({ ...h, ...h.view })); // the holes as last rendered
 
 // The arrows move a hole by 2% and − and + scale it by 15%; a step that would break holesFit() is disabled.
 const STEPS = { left: [-0.02, 0, 1], right: [0.02, 0, 1], up: [0, -0.02, 1], down: [0, 0.02, 1], smaller: [0, 0, 1 / 1.15], bigger: [0, 0, 1.15] };
 const stepped = (h, act) => ({ ...h, x: h.x + STEPS[act][0], y: h.y + STEPS[act][1], s: h.s * STEPS[act][2] });
 function syncHoleRows(aspect, frame) {
-  holes.forEach((h, i) => {
+  const list = seen();
+  list.forEach((h, i) => {
     h.el.querySelector(".title").textContent = `Hole ${i + 1} · ${h.name || "empty"} · ${Math.round(100 * h.s)}% at ${Math.round(100 * h.x)}, ${Math.round(100 * h.y)}`;
-    h.el.querySelectorAll("[data-act]").forEach((b) => (b.disabled = !holesFit(holes.map((o) => (o === h ? stepped(o, b.dataset.act) : o)), aspect, frame)));
+    h.el.querySelectorAll("[data-act]").forEach((b) => (b.disabled = !holesFit(list.map((o) => (o === h ? stepped(o, b.dataset.act) : o)), aspect, frame)));
   });
 }
 
@@ -451,6 +456,7 @@ async function build() {
     const stream = T.contentStream({ codec, kind, encoded, decoded });
     const aspect = parseAspect(aspectText());
     const frame = holeFrame(aspect, pal, want, stream.length);
+    fitAt = [aspect, frame];
     const specs = holeSpec(aspect, frame);
     syncHoleRows(aspect, frame);
     const f = fit(stream.length, pal, want, aspect, specs);
@@ -484,6 +490,7 @@ async function build() {
   }
   $("download").disabled = $("webpdl").disabled = $("copy").disabled = !current;
   $("busy").textContent = "";
+  record();
 }
 
 function fill(table, rows) {
@@ -537,11 +544,14 @@ $("flip").addEventListener("click", () => {
   schedule();
 });
 
+function showFile() {
+  $("dropinfo").textContent = file?.info ?? "Drag & drop any file instead of text, or";
+  $("clearfile").hidden = !file;
+  $("text").disabled = !!file;
+}
 async function setFile(f) {
-  file = f ? { bytes: new Uint8Array(await f.arrayBuffer()), type: f.type } : null;
-  $("dropinfo").textContent = f ? `${f.name}, ${fmt(f.size)} bytes` : "Drag & drop any file instead of text, or";
-  $("clearfile").hidden = !f;
-  $("text").disabled = !!f;
+  file = f ? { bytes: new Uint8Array(await f.arrayBuffer()), type: f.type, info: `${f.name}, ${fmt(f.size)} bytes` } : null;
+  showFile();
   schedule();
 }
 $("file").addEventListener("change", () => setFile($("file").files[0]));
@@ -577,12 +587,30 @@ async function decodeLogo(f) {
 
 // Default spots: the middle, then top left and bottom right, clear of the finders, the header bands along the top and right edges and the corner pattern
 const SPOTS = [[0.5, 0.5, 0.55], [0.18, 0.24, 0.15], [0.82, 0.76, 0.15]];
-function addHole({ name = "" } = {}) {
+let fitAt = null; // [aspect, frame] of the last build
+// A new hole fits beside the others as they are: a default spot, else the most open place on a 5% grid, shrinking only itself.
+function freeSpot() {
+  if (!fitAt || !holes.length) return SPOTS[holes.length];
+  const [aspect, frame] = fitAt;
+  const fits = ([x, y, s]) => holesFit([...seen(), { x, y, s }], aspect, frame);
+  const open = ([x, y]) => Math.min(...seen().map((o) => Math.hypot(o.x - x, o.y - y)));
+  const grid = Array.from({ length: 19 * 19 }, (_, i) => [0.05 * (1 + (i % 19)), 0.05 * (1 + Math.floor(i / 19))]).sort((a, b) => open(b) - open(a));
+  const spot = SPOTS.find(fits);
+  if (spot) return spot;
+  for (let s = 0.15; s >= 0.04; s /= 1.15) {
+    const p = grid.find(([x, y]) => fits([x, y, s]));
+    if (p) return [...p, s];
+  }
+  return null;
+}
+function addHole({ name = "", logo = null, x, y, s } = {}) {
+  const spot = x === undefined ? freeSpot() : [x, y, s];
+  if (!spot) return toast("No room for another hole: make one smaller or remove one", true);
   const el = $("holetpl").content.firstElementChild.cloneNode(true);
-  const [x, y, s] = SPOTS.find(([sx, sy]) => !holes.some((o) => Math.hypot(o.x - sx, o.y - sy) < 0.1)) ?? SPOTS[1];
-  const hole = { el, logo: null, name, x, y, s };
+  const hole = { el, logo, name, x: spot[0], y: spot[1], s: spot[2] };
   el.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
-    Object.assign(hole, stepped(hole, b.dataset.act));
+    const { x, y, s } = stepped({ ...hole, ...hole.view }, b.dataset.act);
+    Object.assign(hole, { x, y, s });
     schedule();
   }));
   const showImage = () => {
@@ -623,6 +651,50 @@ function addHole({ name = "" } = {}) {
 }
 $("addhole").addEventListener("click", () => addHole());
 
+// Undo and redo walk snapshots of every setting and hole, taken after each build and before each step.
+const fields = () => [...document.querySelectorAll("main [id]:is(input:not([type=file]), select, textarea)")];
+const snapshot = () => {
+  const values = fields().map((e) => (e.type === "checkbox" ? e.checked : e.value));
+  const hs = holes.map(({ x, y, s, name, logo, el }) => ({ x, y, s, name, logo, open: el.open }));
+  return { values, preset, pxAuto, file, holes: hs, key: JSON.stringify([values, preset, pxAuto, hs.map(({ x, y, s, name }) => [x, y, s, name])]) };
+};
+const same = (a, b) => a.key === b.key && a.file === b.file && a.holes.every((h, i) => h.logo === b.holes[i].logo);
+const hist = [];
+let at = -1;
+function syncUndo() {
+  $("undo").disabled = at <= 0;
+  $("redo").disabled = at >= hist.length - 1;
+}
+function record() {
+  const snap = snapshot();
+  if (at >= 0 && same(snap, hist[at])) return;
+  hist.splice(at + 1, Infinity, snap); // a new change drops the redo steps
+  if (hist.length > 100) hist.shift(); // ponytail: 100 steps, each keeps its images alive
+  at = hist.length - 1;
+  syncUndo();
+}
+function restore(snap) {
+  fields().forEach((e, i) => (e.type === "checkbox" ? (e.checked = snap.values[i]) : (e.value = snap.values[i])));
+  [preset, pxAuto, file] = [snap.preset, snap.pxAuto, snap.file];
+  showFile();
+  for (const h of holes.splice(0)) h.el.remove();
+  snap.holes.map((h) => addHole(h)).forEach((h, i) => (h.el.open = snap.holes[i].open)); // after all rows, as addHole() folds the others
+  syncUndo();
+  schedule();
+}
+const step = (d) => {
+  record(); // keeps a change that has not been built yet
+  if (hist[at + d]) restore(hist[(at += d)]);
+};
+$("undo").addEventListener("click", () => step(-1));
+$("redo").addEventListener("click", () => step(1));
+document.addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || !(k === "z" || (k === "y" && e.ctrlKey))) return;
+  e.preventDefault(); // also in the text fields, so one history covers everything
+  step(k === "y" || e.shiftKey ? 1 : -1);
+});
+
 const first = addHole({ name: "delange.png" });
 const isDefault = () => first.name === "delange.png" && !first.logo; // the user has not picked another image yet
 fetch("https://delange.dev/images/delange.png")
@@ -630,7 +702,7 @@ fetch("https://delange.dev/images/delange.png")
   .then(createImageBitmap)
   .then(trimmed)
   .then((b) => {
-    if (isDefault()) first.logo = b;
+    if (isDefault()) [first.logo, hist.length, at] = [b, 0, -1]; // the default image is the start of the history
     schedule();
   }, () => isDefault() && first.clear());
 
