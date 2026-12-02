@@ -7,6 +7,7 @@ Status: draft spec and a browser writer. License: [BSD 3-Clause](LICENSE), spec 
 - [SPEC.md](SPEC.md): the draft specification.
 - [index.html](index.html): the writer page, live at https://delange.dev/tessera/, with the JS encoder in [tessera.js](tessera.js). Run `make serve` and open http://localhost:8000. `make test` runs the self checks.
   A Content Security Policy blocks every request to another host than delange.dev, which serves the default logo.
+  [sw.js](sw.js) serves the current symbol from Cache Storage at a URL that ends in .png or .webp, so open in new tab and save as get a file name.
   `vendor/brotli-wasm/` holds the `pkg.web` build and license of [brotli-wasm](https://github.com/httptoolkit/brotli-wasm) 3.0.1: the wasm unmodified, the glue through `npx esbuild@0.24.2 --minify --format=esm` with a license header. Upgrade it by replacing those files.
 - [python/tessera.py](python/tessera.py): independent reference writer and grid reader with full error correction, written from SPEC.md alone. `make test` checks it against [vectors/](vectors/).
 - [tools/capacity.py](tools/capacity.py): layout, capacity and random error tolerance from the spec, as code.
