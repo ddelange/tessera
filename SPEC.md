@@ -526,7 +526,7 @@ Beyond one capture, the size limit becomes the number of captures (open question
 - **Han Xin (ISO/IEC 20830):** up to 189 × 189 modules and 3261 bytes, mono, Reed-Solomon; made for Chinese characters.
 - **JAB Code (ISO/IEC 23634, free as BSI TR-03137, LGPL reference implementation):** the closest prior art: 4 or 8 colors (up to 256 in the BSI profile), LDPC, rectangles. Capped at 145 modules per side, with docked secondary symbols beyond that, and almost no reader support. A better format does not get adopted by itself: the reader story in the README matters more.
 - **Microsoft HCCB:** colored triangles in 2, 4 or 8 colors, discontinued.
-- **libcimbar:** color icon cells, Reed-Solomon, zstd and a fountain code for animated screen to phone transfer, about 100 KB/s. Not a print format and not a standard.
+- **libcimbar:** color icon cells, Reed-Solomon, zstd and a fountain code for animated screen to phone transfer: 1024 × 1024 pixel frames of 7500 bytes, about 100 KB/s. Not a print format and not a standard.
 - **PaperBack:** a paper backup of files, mono, about 500 KB per A4 page at 600 dpi with Reed-Solomon, for flatbed scanners, not cameras.
 - **Why a scrambler and no masks:** one deterministic step instead of mask evaluation in every writer; compressed payloads are already random.
 - **Why block cyclic interleaving and 4×2 cells:** compact bytes limit how many bytes a blob of damage touches, and block cyclic spreads them evenly over the blocks.

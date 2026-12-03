@@ -163,7 +163,7 @@
   .about a { color: var(--accent); }
   .about code { font: .875em ui-monospace, Menlo, monospace; }
   .scroll { overflow-x: auto; }
-  .compare { min-width: 44rem; }
+  .compare { min-width: 52rem; }
   .compare th { padding: .375rem .5rem; text-align: left; vertical-align: bottom; color: var(--muted); font-weight: 500; }
   .compare td:first-child { color: var(--text); }
   footer { padding: 0 1rem 1rem; text-align: center; font-size: .875rem; color: var(--muted); }
@@ -286,22 +286,25 @@
   <h2>Compared with other 2D codes</h2>
   <div class="scroll">
     <table class="compare">
-      <thead><tr><th>Symbology</th><th>Largest symbol</th><th>Colors</th><th>Error correction</th><th>Used for</th></tr></thead>
+      <thead><tr><th>Symbology</th><th>Largest symbol</th><th>A4 page at 600 dpi</th><th>Colors</th><th>Error correction</th><th>Used for</th></tr></thead>
       <tbody>
-        <tr><td>Tessera</td><td>2<sup>32</sup> − 1 modules per side, about 730 KB per A4 page at 600 dpi, up to about 131 KB from one 12 MP photo</td><td>2 or 3 levels of one ink, or 8 colors</td><td>LDPC, Reed-Solomon below 4096 data bits</td><td>files and large data on screens, paper and photos</td></tr>
-        <tr><td>QR Code, ISO/IEC 18004</td><td>177 × 177 modules, 2953 bytes</td><td>mono</td><td>Reed-Solomon</td><td>short URLs, read by every phone camera</td></tr>
-        <tr><td>Data Matrix, ISO/IEC 16022</td><td>144 × 144 modules, 1556 bytes</td><td>mono</td><td>Reed-Solomon</td><td>parts marking, GS1 labels on medicines</td></tr>
-        <tr><td>PDF417, ISO/IEC 15438</td><td>1850 text characters or 2710 digits</td><td>mono</td><td>Reed-Solomon</td><td>driver's licenses, boarding passes</td></tr>
-        <tr><td>Aztec Code, ISO/IEC 24778</td><td>151 × 151 modules, 1914 bytes</td><td>mono</td><td>Reed-Solomon</td><td>rail and airline tickets</td></tr>
-        <tr><td>MaxiCode, ISO/IEC 16023</td><td>a fixed 1 inch square, about 93 characters</td><td>mono</td><td>Reed-Solomon</td><td>UPS parcel sorting</td></tr>
-        <tr><td>DotCode, AIM</td><td>no maximum, 100 × 99 dots recommended</td><td>mono</td><td>Reed-Solomon</td><td>fast industrial printing, tobacco traceability</td></tr>
-        <tr><td>Han Xin, ISO/IEC 20830</td><td>189 × 189 modules, 3261 bytes</td><td>mono</td><td>Reed-Solomon</td><td>Chinese characters</td></tr>
-        <tr><td>JAB Code, ISO/IEC 23634</td><td>145 modules per side, more with docked secondary symbols</td><td>4 or 8, up to 256 in the BSI profile</td><td>LDPC</td><td>color codes, with almost no reader support</td></tr>
-        <tr><td>libcimbar</td><td>animated frames, about 100 KB/s</td><td>color icon cells</td><td>Reed-Solomon, fountain code</td><td>screen to phone transfer, not print</td></tr>
-        <tr><td>PaperBack</td><td>about 500 KB per A4 page at 600 dpi</td><td>mono</td><td>Reed-Solomon</td><td>paper backup with a flatbed scanner</td></tr>
+        <tr><td>Tessera</td><td>2<sup>32</sup> − 1 modules per side</td><td>about 910 KB in black and white, <b>2.7&nbsp;MB</b> in 8 colors, as one symbol</td><td>2 or 3 levels of one ink, or 8 colors</td><td>LDPC, Reed-Solomon below 4096 data bits</td><td>files and large data on screens, paper and photos</td></tr>
+        <tr><td>QR Code, ISO/IEC 18004</td><td>177 × 177 modules</td><td>234 symbols of 2953 bytes, about <b>690&nbsp;KB</b></td><td>mono</td><td>Reed-Solomon</td><td>short URLs, read by every phone camera</td></tr>
+        <tr><td>Data Matrix, ISO/IEC 16022</td><td>144 × 144 modules</td><td>368 symbols of 1556 bytes, about <b>570&nbsp;KB</b></td><td>mono</td><td>Reed-Solomon</td><td>parts marking, GS1 labels on medicines</td></tr>
+        <tr><td>PDF417, ISO/IEC 15438</td><td>928 codewords in up to 90 rows and 30 columns</td><td>140 symbols of 1108 bytes, about <b>160&nbsp;KB</b></td><td>mono</td><td>Reed-Solomon</td><td>driver's licenses, boarding passes</td></tr>
+        <tr><td>Aztec Code, ISO/IEC 24778</td><td>151 × 151 modules</td><td>330 symbols of 1914 bytes, about <b>630&nbsp;KB</b></td><td>mono</td><td>Reed-Solomon</td><td>rail and airline tickets</td></tr>
+        <tr><td>MaxiCode, ISO/IEC 16023</td><td>a fixed 1 inch square</td><td>70 symbols of 93 characters, about <b>6.5&nbsp;KB</b> of text</td><td>mono</td><td>Reed-Solomon</td><td>UPS parcel sorting</td></tr>
+        <tr><td>DotCode, AIM</td><td>no maximum, 100 × 99 dots recommended</td><td>about <b>240&nbsp;KB</b> as one symbol</td><td>mono</td><td>Reed-Solomon</td><td>fast industrial printing, tobacco traceability</td></tr>
+        <tr><td>Han Xin, ISO/IEC 20830</td><td>189 × 189 modules</td><td>204 symbols of 3261 bytes, about <b>670&nbsp;KB</b></td><td>mono</td><td>Reed-Solomon</td><td>Chinese characters</td></tr>
+        <tr><td>JAB Code, ISO/IEC 23634</td><td>145 modules per side, more with docked secondary symbols</td><td>368 symbols of 3365 bytes in 8 colors, about <b>1.2&nbsp;MB</b></td><td>4 or 8, up to 256 in the BSI profile</td><td>LDPC</td><td>color codes, with almost no reader support</td></tr>
+        <tr><td>libcimbar</td><td>1024 × 1024 pixel frames of 7500 bytes, animated at about 100 KB/s</td><td>6 frames of 7500 bytes, about <b>45&nbsp;KB</b></td><td>color icon cells</td><td>Reed-Solomon, fountain code</td><td>screen to phone transfer, not print</td></tr>
+        <tr><td>PaperBack</td><td>one page</td><td>about <b>500&nbsp;KB</b></td><td>mono</td><td>Reed-Solomon</td><td>paper backup with a flatbed scanner</td></tr>
       </tbody>
     </table>
   </div>
+  <p>The A4 column fills the page inside 5 mm margins with each code's largest symbol at 85 µm modules, 2 dots at 600 dpi, at its lowest error correction level, E6 for Tessera.
+  MaxiCode keeps its fixed size, a libcimbar frame pixel takes one module, and PaperBack's figure is its own.
+  Tiled symbols need an application that splits the file and puts the pieces back in order: QR Code's structured append links at most 16 symbols.</p>
   <p>rMQR and DMRE, the rectangular variants of QR Code and Data Matrix, come in small sizes only, and Microsoft's color HCCB is discontinued.
   Appendix A of the <a href="SPEC.html#appendix-a-rationale-and-prior-art">specification</a> has the details.</p>
   <h2>Questions and answers</h2>
@@ -314,7 +317,8 @@
   <p>The camera sets the limit, not the format.
   In 8 colors at E25, one 12 MP photo on a tripod holds up to about 131 KB, a 4K video frame about 68 KB and a 1080p frame about 17 KB: best cases, as handheld captures need more pixels per module.
   A lossless image read at 1 pixel per module holds far more: an 8000 × 6000 symbol in 8 colors carries about 13 MB.
-  Printed in black and white at 600 dpi with 2 dots per module, the density PaperBack uses, an A4 page holds about 730 KB at E25, scanned at 900 dpi.
+  Printed at 600 dpi with 2 dots per module, the density PaperBack uses, and scanned at 900 dpi, an A4 page holds about 730 KB in black and white at E25, and 910 KB at E6, the level for scans.
+  In 8 colors the same grid holds 3 times as much, if the printer keeps its color planes registered well within one 85 µm module; at 3 dots per module, 1.3 times as much.
   In theory one symbol of 2<sup>32</sup> − 1 modules per side holds exabytes, and the length fields of at most 8 bytes cap the payload at 2<sup>56</sup> − 1 bytes, about 72 PB.
   QR Code holds at most 2953 bytes.</p>
   <h3>Can a logo go in the symbol without costing error correction?</h3>
